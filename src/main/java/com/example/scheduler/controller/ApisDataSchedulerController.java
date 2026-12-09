@@ -56,6 +56,17 @@ public class ApisDataSchedulerController {
     private long requestDelayMs;
 
     /**
+     * 학교 수집이 부를 공공데이터포털 주소.
+     *
+     * <p><b>코드가 아니라 설정값이다</b>(2026-12-09). 표준데이터는 같은 계열이라도 주소 끝이
+     * 데이터마다 다르고(`..._elesch_atndskl_zn_api` 처럼), 개편 때 바뀌기도 한다 —
+     * 주소가 틀리면 코드를 고쳐 다시 빌드할 것이 아니라 `SCHOOL_API_BASE_URL` 만 바꾸면 된다.
+     * 포털의 <b>활용신청 상세 화면에 적힌 "요청주소"</b> 를 그대로 넣을 것.
+     */
+    @Value("${school.api.base-url:https://api.data.go.kr/openapi/tn_pubr_public_elesch_mskul_lc_api}")
+    private String schoolApiBaseUrl;
+
+    /**
      * 예비 서비스 키. 주 키의 한도가 떨어졌을 때 대신 쓴다(쉼표로 여러 개도 가능).
      *
      * <p><b>한도는 키마다, 그리고 엔드포인트마다 따로 매겨진다</b>(2026-10-07 확인).
@@ -910,6 +921,201 @@ public class ApisDataSchedulerController {
             activeServiceKey.remove();
         }
         return insertedTotal;
+    }
+
+    /**
+     * 공공데이터포털에서 <b>전국 초·중·고 학교 위치</b>를 받아 `map.school` 에 저장한다.
+     *
+     * <p>부동산 지도의 <b>학군</b> 레이어가 읽는다. 원천이 위도·경도를 함께 주므로
+     * 지오코딩이 필요 없다(아파트 단지와 다르다).
+     *
+     * <p><b>매일 03:40</b>(2026-12-09 사용자 요청: "매일매일 신규 추가된 데이터를 추가").
+     * 원천은 "매월 초 병합" 이라 바뀌는 날이 드물지만, <b>늦게 알아채는 것보다 매일 보는 쪽이
+     * 낫다</b> — 1만 2천 건(12페이지)이라 받는 값이 싸다. 다른 수집(00:20 · 00:40 · 01:20 ·
+     * 01:40 · 02:00 · 06:00 · 07:00)과 겹치지 않는 시각이다.
+     *
+     * <p><b>달라진 것만 받는 방법이 원천에 없다.</b> "이 날짜 이후" 같은 조건을 받지 않아
+     * 날마다 전부 받아 덮어쓴다 — 대신 넣을 때 <b>새로 생긴 곳과 원래 있던 곳을 갈라 센다</b>
+     * (`xmax = 0`). 그래서 로그의 "새로 들어온 곳" 이 오늘 늘어난 학교 수다.
+     *
+     * <p><b>처음 한 번은 손으로 부를 것</b> — `GET /scheduler/apis/school/list`.
+     * 표를 만든 직후(또는 활용신청 직후)에 다음 03:40 을 기다릴 이유가 없다.
+     *
+     * <p><b>첫 페이지의 항목 이름을 로그에 한 번 찍는다.</b> 표준데이터는 개편 때 항목 이름이
+     * 달라지는데, 이름이 어긋나면 값만 조용히 비어 들어온다 — 로그를 보면 그 자리에서 알 수 있다.
+     *
+     * @return 오늘 <b>새로 생긴</b> 학교 수(적재한 전체 건수가 아니다)
+     */
+    @RequestMapping("/apis/school/list")
+    @Scheduled(cron = "0 40 03 * * *")
+    public int schoolList() throws Exception {
+        final int requestPerPage = 1000;     // 표준데이터 한 페이지 상한
+        final String base = schoolApiBaseUrl;
+
+        /*
+          **쓸 수 있는 키를 먼저 고른다**(2026-12-09 실제로 겪은 일). 공공데이터포털의 활용신청은
+          **계정·서비스마다 따로** 걸려서, 주 키로는 403 인데 예비 키로는 200 이 나올 수 있다.
+          키를 하나로 못 박아 두면 그 사실이 "수집 0건" 으로만 보여 원인을 찾기 어렵다.
+        */
+        String serviceKey = pickSchoolKey(base);
+
+        List<Map<String, Object>> all = new ArrayList<>();
+        int pageNo = 1;
+
+        while (true) {
+            StringBuilder url = new StringBuilder(base)
+                    .append("?serviceKey=").append(serviceKey)
+                    .append("&pageNo=").append(pageNo)
+                    .append("&numOfRows=").append(requestPerPage)
+                    .append("&type=json");
+
+            List<Map<String, Object>> page = schoolInfoToList(url);
+            if (page == null || page.isEmpty()) break;
+
+            if (pageNo == 1) {
+                log.info("학교 응답 항목 이름: {}", page.get(0).keySet());
+            }
+
+            all.addAll(page);
+            if (page.size() < requestPerPage) break;
+            pageNo++;
+
+            // 짧은 시간에 몰아 쏘면 429(호출 과다)에 걸린다 — 다른 수집과 같은 간격을 쓴다
+            Thread.sleep(requestDelayMs);
+        }
+
+        log.info("총 수집된 학교 건수: " + all.size());
+        if (all.isEmpty()) return 0;
+
+        int saved = apisDataService.insertSchoolInfo(all);
+        all.clear();
+        return saved;
+    }
+
+    /**
+     * 학교 수집에 쓸 서비스 키를 고른다 — <b>한 건만 불러 보고 200 이 나오는 키</b>를 쓴다.
+     *
+     * <p>활용신청이 <b>계정·서비스마다 따로</b>라, 다른 수집이 잘 되는 키라도 이 데이터에는
+     * 막혀 있을 수 있다(2026-12-09 실측: 주 키 403 · 예비 키 200). 되는 키가 없으면 주 키를
+     * 그대로 돌려줘 **진짜 사유가 로그에 남게** 한다(조용히 0건으로 끝내지 않는다).
+     */
+    private String pickSchoolKey(String baseUrl) {
+        List<String> keys = candidateServiceKeys();
+        for (int i = 0; i < keys.size(); i++) {
+            String param = serviceKeyParamOf(keys.get(i));
+            if (schoolKeyWorks(baseUrl, param)) {
+                log.info("학교 수집: 서비스 키 {}번을 씁니다", i + 1);
+                return param;
+            }
+            log.warn("학교 수집: 서비스 키 {}번은 이 데이터에 쓸 수 없습니다(활용신청 전이거나 한도 소진)", i + 1);
+        }
+        return serviceKeyParamOf(apisServiceKey);
+    }
+
+    /** 키 하나로 한 건만 불러 본다. 200 이면 쓸 수 있는 키다. */
+    private static boolean schoolKeyWorks(String baseUrl, String keyParam) {
+        try {
+            URI uri = new URI(baseUrl + "?serviceKey=" + keyParam + "&pageNo=1&numOfRows=1&type=json");
+            HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(20_000);
+            int status = connection.getResponseCode();
+            connection.disconnect();
+            return status == 200;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 이미 인코딩된 키(% 포함)를 또 인코딩하면 포털이 403 을 준다 — 다른 수집과 같은 규칙이다. */
+    private static String serviceKeyParamOf(String key) {
+        if (key == null || key.isEmpty()) return "";
+        return key.contains("%") ? key : URLEncoder.encode(key, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /**
+     * 학교 응답 → 목록.
+     *
+     * <p><b>목록이 어느 키 아래 오는지를 못 박지 않는다.</b> 공공데이터포털은 서비스마다
+     * `response.body.items` · `result` · `data` 로 제각각이고 개편 때 바뀌기도 한다 —
+     * 눈에 보이는 순서대로 찾아 들어간다. 못 찾으면 본문 앞부분을 로그에 남겨
+     * (키·주소가 아니라 <b>구조</b>를 보고) 고칠 수 있게 한다.
+     */
+    private static List<Map<String, Object>> schoolInfoToList(StringBuilder urlBuilder) {
+        try {
+            URI uri = new URI(urlBuilder.toString());
+            HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(60_000);      // 타임아웃을 두지 않으면 응답이 없을 때 영영 멈춘다
+            connection.connect();
+
+            /*
+              **실패하면 사유를 남긴다.** 미신청 · 키 오류 · 한도 초과가 모두 다른 메시지인데,
+              예외 이름만 찍으면 어느 것인지 알 수 없어 "왜 0건인지" 를 못 찾는다.
+              주소와 키는 **절대 찍지 않는다**(이 저장소는 public 이다).
+            */
+            int status = connection.getResponseCode();
+            if (status >= 400) {
+                String reason = readAll(connection.getErrorStream());
+                log.error("학교 수집 실패: HTTP {} · 서버가 보낸 사유: {}", status,
+                        reason.isEmpty() ? "(본문 없음 — 활용신청 전이거나 주소가 다를 때 이렇다)"
+                                         : reason.substring(0, Math.min(200, reason.length())));
+                return Collections.emptyList();
+            }
+
+            StringBuilder sb = new StringBuilder(readAll(connection.getInputStream()));
+
+            Map<String, Object> root = new ObjectMapper()
+                    .readValue(sb.toString(), new TypeReference<Map<String, Object>>() {});
+
+            List<Map<String, Object>> items = digSchoolItems(root);
+            if (items == null) {
+                log.warn("학교 응답에서 목록을 찾지 못했습니다. 최상위 키: {}", root.keySet());
+                return Collections.emptyList();
+            }
+            return items;
+        } catch (Exception e) {
+            log.error("학교 수집 실패: {}", e.getClass().getSimpleName());
+            return Collections.emptyList();
+        }
+    }
+
+    /** 응답 본문을 통째로 읽는다(스트림이 없으면 빈 문자열). */
+    private static String readAll(java.io.InputStream stream) {
+        if (stream == null) return "";
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, "UTF-8"))) {
+            String line;
+            while ((line = reader.readLine()) != null) sb.append(line);
+        } catch (Exception ignored) {
+            // 사유를 읽다 실패해도 수집 흐름을 막지 않는다
+        }
+        return sb.toString();
+    }
+
+    /** 응답 구조를 따라 들어가며 목록을 찾는다(response.body.items / result / data / items). */
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> digSchoolItems(Map<String, Object> root) {
+        Object node = root;
+        for (String key : new String[]{"response", "body"}) {
+            if (node instanceof Map<?, ?> map && map.get(key) != null) node = map.get(key);
+        }
+        if (node instanceof Map<?, ?> map) {
+            for (String key : new String[]{"items", "item", "result", "data"}) {
+                Object value = map.get(key);
+                if (value instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Map) {
+                    return (List<Map<String, Object>>) value;
+                }
+                // items: { item: [...] } 처럼 한 겹 더 싸인 경우
+                if (value instanceof Map<?, ?> inner && inner.get("item") instanceof List<?> list2
+                        && !list2.isEmpty() && list2.get(0) instanceof Map) {
+                    return (List<Map<String, Object>>) list2;
+                }
+            }
+        }
+        return null;
     }
 
     /**

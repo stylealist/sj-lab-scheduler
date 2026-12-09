@@ -103,6 +103,15 @@ public interface ApisDataMapper {
     Map<String, Object> selectComplexGeocodeStats(@Param("sggCd") String sggCd);
 
     int insertFcltInfo(@Param("list") List<FcltInfoDto> list);
+
+    /**
+     * 학교 적재. <b>ON CONFLICT DO UPDATE</b> 다(DO NOTHING 이 아니다) —
+     * 좌표·주소·운영상태가 바뀌는 일이 있어 다시 받을 때 갱신되어야 한다.
+     *
+     * <p>행마다 <b>'new'(새로 들어옴) / 'upd'(원래 있던 것)</b> 을 돌려준다. 날마다 받으므로
+     * 적재 건수만으로는 "오늘 몇 곳이 늘었나" 를 알 수 없다.
+     */
+    List<String> insertSchoolInfo(@Param("list") List<SchoolInfoDto> list);
     void insertFcltInfoGeoJson();
     void createFcltInfoView();
 }

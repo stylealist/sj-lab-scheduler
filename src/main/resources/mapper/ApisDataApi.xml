@@ -1031,6 +1031,81 @@
         ON CONFLICT DO NOTHING
         RETURNING id::text
     </select>
+    <!--
+      학교(초·중·고) 적재 — 부동산 지도의 학군 레이어가 읽는다.
+
+      * **ON CONFLICT DO UPDATE** 다. 다른 수집과 달리 DO NOTHING 이 아닌 이유는
+        좌표·주소·운영상태가 바뀌기 때문이다(폐교·이전·도로명 개편). 받은 값이 비어 있으면
+        `coalesce` 로 **기존 값을 지키고**, 원천이 잠깐 빈 값을 줘도 지워지지 않게 한다.
+      * 좌표는 4326 으로 받아 **3857 로 바꿔** 담는다 — 주변시설 조회가 화면 영역(3857)으로
+        추리므로 다른 map 표와 좌표계가 같아야 한 질의에 섞을 수 있다.
+    -->
+    <select id="insertSchoolInfo" parameterType="java.util.List" resultType="string">
+        INSERT INTO map.school (
+            school_id, school_nm, school_level, establish_type, main_branch, operation_state,
+            lnmadr, rdnmadr, edofc_nm, sprt_edofc_nm, establish_date,
+            lat, lon, geom, raw, reference_date, collected_on, created_at, updated_at
+        )
+        SELECT
+            v.school_id, v.school_nm, v.school_level, v.establish_type, v.main_branch, v.operation_state,
+            v.lnmadr, v.rdnmadr, v.edofc_nm, v.sprt_edofc_nm, v.establish_date,
+            v.lat, v.lon,
+            CASE
+                WHEN v.lat IS NOT NULL AND v.lon IS NOT NULL
+                THEN ST_Transform(ST_SetSRID(ST_MakePoint(v.lon, v.lat), 4326), 3857)
+                ELSE NULL
+            END AS geom,
+            v.raw, v.reference_date, CURRENT_DATE, now(), now()
+        FROM (
+            VALUES
+            <foreach collection="list" item="i" separator=",">
+                (
+                    #{i.schoolId},
+                    #{i.schoolNm},
+                    #{i.schoolLevel},
+                    #{i.establishType},
+                    #{i.mainBranch},
+                    #{i.operationState},
+                    #{i.lnmadr},
+                    #{i.rdnmadr},
+                    #{i.edofcNm},
+                    #{i.sprtEdofcNm},
+                    CAST(#{i.establishDate} AS date),
+                    CAST(#{i.lat} AS double precision),
+                    CAST(#{i.lon} AS double precision),
+                    CAST(#{i.rawJson} AS jsonb),
+                    CAST(#{i.referenceDate} AS date)
+                )
+            </foreach>
+        ) AS v(
+            school_id, school_nm, school_level, establish_type, main_branch, operation_state,
+            lnmadr, rdnmadr, edofc_nm, sprt_edofc_nm, establish_date,
+            lat, lon, raw, reference_date
+        )
+        ON CONFLICT (school_id) DO UPDATE SET
+            school_nm       = coalesce(EXCLUDED.school_nm,       map.school.school_nm),
+            school_level    = coalesce(EXCLUDED.school_level,    map.school.school_level),
+            establish_type  = coalesce(EXCLUDED.establish_type,  map.school.establish_type),
+            main_branch     = coalesce(EXCLUDED.main_branch,     map.school.main_branch),
+            operation_state = coalesce(EXCLUDED.operation_state, map.school.operation_state),
+            lnmadr          = coalesce(EXCLUDED.lnmadr,          map.school.lnmadr),
+            rdnmadr         = coalesce(EXCLUDED.rdnmadr,         map.school.rdnmadr),
+            edofc_nm        = coalesce(EXCLUDED.edofc_nm,        map.school.edofc_nm),
+            sprt_edofc_nm   = coalesce(EXCLUDED.sprt_edofc_nm,   map.school.sprt_edofc_nm),
+            establish_date  = coalesce(EXCLUDED.establish_date,  map.school.establish_date),
+            lat             = coalesce(EXCLUDED.lat,             map.school.lat),
+            lon             = coalesce(EXCLUDED.lon,             map.school.lon),
+            geom            = coalesce(EXCLUDED.geom,            map.school.geom),
+            raw             = coalesce(EXCLUDED.raw,             map.school.raw),
+            reference_date  = coalesce(EXCLUDED.reference_date,  map.school.reference_date),
+            collected_on    = CURRENT_DATE,
+            updated_at      = now()
+        -- 이번에 **새로 들어온 것**과 **원래 있던 것**을 구분해 돌려준다.
+        -- `xmax = 0` 이면 이 트랜잭션이 넣은 새 행이다(갱신된 행은 0 이 아니다).
+        -- 날마다 받는 수집이라 "오늘 몇 곳이 늘었나" 가 로그에 보여야 한다.
+        RETURNING case when xmax = 0 then 'new' else 'upd' end
+    </select>
+
     <insert id="insertFcltInfo" parameterType="java.util.List">
         INSERT INTO map.facility_info (
         fclt_sn,

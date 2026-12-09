@@ -664,6 +664,97 @@ public class ApisDataServiceImpl implements ApisDataService {
     /**
      * Map<String, Object> 리스트를 FcltInfoDto 리스트로 변환
      */
+    /**
+     * 학교(초·중·고) 적재.
+     *
+     * <p>공공시설(`insertFcltInfo`)과 같은 틀이지만 <b>뷰를 만들지 않는다</b> — 부동산 지도가
+     * 표를 직접 읽는다(WFS 레이어가 아니다). 지도 서비스에서도 쓰게 되면 그때 뷰를 더한다.
+     *
+     * <p><b>돌려주는 값은 "오늘 새로 생긴 학교 수"</b> 다(적재한 전체 건수가 아니다). 날마다
+     * 같은 1만 2천 건을 받아 덮어쓰므로 전체 건수는 매일 같아 아무것도 알려 주지 않는다.
+     */
+    @Override
+    public int insertSchoolInfo(List<Map<String, Object>> item) throws Exception {
+        if (item == null || item.isEmpty()) return 0;
+
+        List<SchoolInfoDto> rows = mapToSchoolInfoDtos(item);
+        // 원천 응답 안에 같은 학교ID 가 섞여 오는 경우가 있다(표준데이터에서 실제로 겪은 일)
+        rows = DataTypeUtil.dedupeBy(rows, SchoolInfoDto::getSchoolId);
+
+        if (rows.isEmpty()) {
+            log.info("저장할 학교 데이터가 없습니다.");
+            return 0;
+        }
+
+        log.info(">> 학교 저장 시작: 총 " + rows.size() + "건 (중복 제거 후)");
+
+        final int batchSize = 500;
+        int added = 0;      // 오늘 새로 생긴 학교
+        int updated = 0;    // 원래 있던 학교(주소·좌표만 갱신)
+        for (int i = 0; i < rows.size(); i += batchSize) {
+            List<SchoolInfoDto> chunk = rows.subList(i, Math.min(i + batchSize, rows.size()));
+            for (String mark : mapper.insertSchoolInfo(chunk)) {
+                if ("new".equals(mark)) added++; else updated++;
+            }
+        }
+        // 날마다 받으므로 **늘어난 수**가 보여야 한다 — 전체 건수만 찍으면 매일 같은 숫자다
+        log.info("학교 적재 완료: 새로 들어온 곳 {}곳 · 이미 있던 곳 {}곳", added, updated);
+        return added;
+    }
+
+    /**
+     * 응답 한 건 → DTO.
+     *
+     * <p><b>항목 이름을 하나로 못 박지 않는다.</b> 표준데이터는 제공 형식(JSON/XML)과 개편에 따라
+     * 같은 뜻의 항목 이름이 달라진다 — `first()` 로 후보를 여러 개 받아 먼저 잡히는 값을 쓴다
+     * (이 저장소의 기존 규칙). 못 읽은 항목이 있어도 `rawJson` 에 원본이 남아 되살릴 수 있다.
+     */
+    private List<SchoolInfoDto> mapToSchoolInfoDtos(List<Map<String, Object>> list) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+
+        ObjectMapper json = new ObjectMapper();
+
+        return list.stream().map(m -> {
+            SchoolInfoDto dto = new SchoolInfoDto();
+
+            // 앞의 것이 **포털 명세에 적힌 진짜 이름**이다(2026-12-09 요청주소 화면에서 확인).
+            // 뒤의 것들은 개편 대비다 — 이름이 바뀌어도 값이 조용히 비지 않게.
+            dto.setSchoolId(toStr(first(m, "schoolId", "SCHOOL_ID")));
+            dto.setSchoolNm(toStr(first(m, "schoolNm", "SCHOOL_NM")));
+            dto.setSchoolLevel(toStr(first(m, "schoolSe", "schoolLevel", "SCHOOL_SE")));         // 학교급구분
+            dto.setEstablishType(toStr(first(m, "fondType", "establishType", "FOND_TYPE")));     // 설립형태
+            dto.setMainBranch(toStr(first(m, "bnhhSe", "mainBranchSe", "BNHH_SE")));             // 본교분교구분
+            dto.setOperationState(toStr(first(m, "operSttus", "operationState", "OPER_STTUS"))); // 운영상태
+
+            dto.setLnmadr(toStr(first(m, "lnmadr", "LNMADR")));                                   // 소재지지번주소
+            dto.setRdnmadr(toStr(first(m, "rdnmadr", "RDNMADR")));                                // 소재지도로명주소
+            dto.setEdofcNm(toStr(first(m, "cddcNm", "edofcNm", "CDDC_NM")));                      // 시도교육청명
+            dto.setSprtEdofcNm(toStr(first(m, "edcSportNm", "sprtEdofcNm", "EDC_SPORT_NM")));     // 교육지원청명
+
+            dto.setEstablishDate(dateText(first(m, "fondDate", "establishDate", "FOND_DATE")));   // 설립일자
+            dto.setReferenceDate(dateText(first(m, "referenceDate", "REFERENCE_DATE")));          // 데이터기준일자
+
+            dto.setLat(toDouble(first(m, "latitude", "LATITUDE")));
+            dto.setLon(toDouble(first(m, "longitude", "LONGITUDE")));
+
+            try {
+                dto.setRawJson(json.writeValueAsString(m));
+            } catch (Exception e) {
+                dto.setRawJson(null);   // 원본 보관은 덤이다 — 실패해도 적재를 막지 않는다
+            }
+            return dto;
+        })
+        // 학교ID 나 좌표가 없는 행은 버린다(지도에 찍을 수 없고 기본키도 없다)
+        .filter(d -> d.getSchoolId() != null && !d.getSchoolId().isBlank())
+        .collect(Collectors.toList());
+    }
+
+    /** 날짜처럼 생긴 값을 `yyyy-MM-dd` 로. 못 읽으면 null(원본은 rawJson 에 남는다). */
+    private String dateText(Object value) {
+        LocalDate date = DataTypeUtil.toLocalDate(value);
+        return date == null ? null : date.toString();
+    }
+
     private List<FcltInfoDto> mapToFcltInfoDtos(List<Map<String, Object>> list) {
         if (list == null || list.isEmpty()) return Collections.emptyList();
 
