@@ -112,6 +112,12 @@ public interface ApisDataMapper {
      * 적재 건수만으로는 "오늘 몇 곳이 늘었나" 를 알 수 없다.
      */
     List<String> insertSchoolInfo(@Param("list") List<SchoolInfoDto> list);
+
+    /**
+     * 공원 적재. 학교와 같은 틀이다 — <b>ON CONFLICT DO UPDATE</b> 로 면적·주소·보유시설이
+     * 바뀌면 갱신하고, 행마다 <b>'new' / 'upd'</b> 를 돌려줘 "오늘 몇 곳이 늘었나" 를 센다.
+     */
+    List<String> insertParkInfo(@Param("list") List<ParkInfoDto> list);
     void insertFcltInfoGeoJson();
     void createFcltInfoView();
 }

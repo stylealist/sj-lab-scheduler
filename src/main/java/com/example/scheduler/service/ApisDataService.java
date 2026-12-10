@@ -19,4 +19,7 @@ public interface ApisDataService {
     /** 학교(초·중·고) 적재 — 부동산 지도의 학군 레이어가 읽는다. */
     int insertSchoolInfo(List<Map<String,Object>> item) throws Exception;
 
+    /** 도시공원 적재 — 부동산 지도의 숲세권 레이어와 단지 "주변 환경" 이 읽는다. */
+    int insertParkInfo(List<Map<String,Object>> item) throws Exception;
+
 }

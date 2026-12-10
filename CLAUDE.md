@@ -128,6 +128,7 @@ Spring Boot 3.3.2 기반 REST + 스케줄러 서비스. 공공데이터포털, �
 | 아파트 매매 | `ApisDataSchedulerController.aptTrades` | 매일 06:00 | 이번 달+저번 달 재조회. 백필은 `/apis/housing/aptTrades?from=202601&to=202603` |
 | 아파트 전월세 | `ApisDataSchedulerController.aptRents` | 매일 07:00 | 이번 달+저번 달 재조회. 백필은 `/apis/housing/aptRents?from=&to=` |
 | 공공기관 시설정보 | `ApisDataSchedulerController.fcltList` | 수동(`/apis/fclt/list`), cron 주석 처리됨 | 08:00 예정이었으나 현재 비활성 |
+| 도시공원 | `ApisDataSchedulerController.parkList` | **매일 04:40** | 부동산 지도의 숲세권 레이어와 단지 "주변 환경" 이 읽는다(`map.park`). 학교와 같은 틀이고 한 시간 떨어뜨렸다 |
 | 학교(초·중·고) | `ApisDataSchedulerController.schoolList` | **매일 03:40** | 부동산 지도의 학군 레이어가 읽는다(`map.school`). 원천에 "달라진 것만" 받는 조건이 없어 날마다 전부 받아 덮어쓰고, 넣을 때 **새로 생긴 곳과 원래 있던 곳을 갈라 센다**(로그의 "새로 들어온 곳") |
 | 버스정류장 위치 | (주석 처리됨) | - | 공공데이터포털 스펙 변경으로 엑셀 다운로드 방식 전환 필요 |
 
@@ -171,6 +172,40 @@ Spring Boot 3.3.2 기반 REST + 스케줄러 서비스. 공공데이터포털, �
   **주소·키는 절대 찍지 않는다**(이 저장소는 public).
 - **뷰(`map.v_*_geojson`)를 만들지 않는다.** 부동산 지도가 표를 직접 읽는다(WFS 레이어가 아니다).
   지도 서비스에서도 쓰게 되면 그때 뷰를 더한다.
+
+### 도시공원 수집 — 2026-12-10 추가
+
+`GET /scheduler/apis/park/list` · 원천은 공공데이터포털 **전국도시공원정보표준데이터**
+(지자체 제공 · 국토교통부 소관, 데이터 번호 15012890). 학교와 **같은 틀**이다 — 위도·경도가
+함께 와 지오코딩이 필요 없고, 적재 대상은 `map.park`(스크립트 `sj-lab/db/map/map_park.sql`,
+담당자 실행). 쓰려면 **표 생성 + 활용신청** 두 가지가 먼저다(학교와 같다).
+
+- **명세와 실제 응답의 항목 이름이 다르다**(2026-12-10 첫 호출에서 확인). 포털 명세의
+  "출력결과" 표에는 **대문자 스네이크**(`PARK_NM`)로 적혀 있는데 **실제 JSON 은 카멜**이다.
+  명세만 믿고 한 이름으로 못 박았으면 **모든 칸이 조용히 비어** 들어왔을 것이다 —
+  `first(m, "PARK_NM", "parkNm")` 처럼 **두 꼴을 함께** 넣어 둔 것이 살렸다.
+
+  | 뜻 | 실제 응답 | 명세 표기 | 뜻 | 실제 응답 | 명세 표기 |
+  |---|---|---|---|---|---|
+  | 관리번호 | `manageNo` | `MANAGE_NO` | 공원면적(㎡) | `parkAr` | `PARK_AR` |
+  | 공원명 | `parkNm` | `PARK_NM` | 유희시설(놀이터) | `amsmtFclty` | `AMSMT_FCLTY` |
+  | 공원구분 | `parkSe` | `PARK_SE` | 운동시설 | `mvmFclty` | `MVM_FCLTY` |
+  | 지정고시일 | `appnNtfcDate` | `APPN_NTFC_DATE` | 관리기관명 | `institutionNm` | `INSTITUTION_NM` |
+  | 제공기관명 | `insttNm` | `instt_nm` | 데이터기준일자 | `referenceDate` | `REFERENCE_DATE` |
+
+  실제 응답 항목 19개: `manageNo` · `parkNm` · `parkSe` · `rdnmadr` · `lnmadr` · `latitude` ·
+  `longitude` · `parkAr` · `mvmFclty` · `amsmtFclty` · `cnvnncFclty` · `cltrFclty` ·
+  `etcFclty` · `appnNtfcDate` · `institutionNm` · `phoneNumber` · `referenceDate` ·
+  `insttCode` · `insttNm`. **전국 18,558곳**(2026-12-10 `totalCount`).
+
+- **관리번호가 비어 오는 행이 있다.** 버리면 그만큼 공원이 지도에서 빠지므로 수집기가
+  **제공기관·이름·좌표로 대신 만든 키**(`X-...`)를 넣는다(`parkKeyOf`).
+- **보유시설은 쪼개지 않고 글 그대로 담는다**(`놀이터+그네+시소…`). 지자체마다 적는 말이
+  달라 코드로 가를 수 없다. 대신 **화면에 보낼 때 60자에서 자른다**(부동산 쪽 SQL).
+- **한 묶음은 300건**이다(학교는 500). 시설 글이 길어 바인드 파라미터가 더 무겁다.
+- 키 고르기·응답 파싱·실패 로그는 **학교와 같은 메서드를 함께 쓴다**
+  (`pickStandardDataKey` · `standardDataToList` · `digStandardItems`, 2026-12-10 에 학교
+  전용이던 것을 이름만 바꿔 공용으로 돌렸다). 로그에는 `label`("학교"/"공원")이 함께 찍힌다.
 
 ### 아파트 실거래 백필 (과거 기간 받기)
 

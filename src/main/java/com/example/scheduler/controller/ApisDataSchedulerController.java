@@ -67,6 +67,14 @@ public class ApisDataSchedulerController {
     private String schoolApiBaseUrl;
 
     /**
+     * 공원 수집이 부를 공공데이터포털 주소(전국도시공원정보표준데이터).
+     *
+     * <p>학교와 같은 이유로 <b>설정값</b>이다 — 바꿀 때는 `PARK_API_BASE_URL` 만 고친다.
+     */
+    @Value("${park.api.base-url:https://api.data.go.kr/openapi/tn_pubr_public_cty_park_info_api}")
+    private String parkApiBaseUrl;
+
+    /**
      * 예비 서비스 키. 주 키의 한도가 떨어졌을 때 대신 쓴다(쉼표로 여러 개도 가능).
      *
      * <p><b>한도는 키마다, 그리고 엔드포인트마다 따로 매겨진다</b>(2026-10-07 확인).
@@ -957,7 +965,7 @@ public class ApisDataSchedulerController {
           **계정·서비스마다 따로** 걸려서, 주 키로는 403 인데 예비 키로는 200 이 나올 수 있다.
           키를 하나로 못 박아 두면 그 사실이 "수집 0건" 으로만 보여 원인을 찾기 어렵다.
         */
-        String serviceKey = pickSchoolKey(base);
+        String serviceKey = pickStandardDataKey(base, "학교");
 
         List<Map<String, Object>> all = new ArrayList<>();
         int pageNo = 1;
@@ -969,7 +977,7 @@ public class ApisDataSchedulerController {
                     .append("&numOfRows=").append(requestPerPage)
                     .append("&type=json");
 
-            List<Map<String, Object>> page = schoolInfoToList(url);
+            List<Map<String, Object>> page = standardDataToList(url, "학교");
             if (page == null || page.isEmpty()) break;
 
             if (pageNo == 1) {
@@ -993,27 +1001,90 @@ public class ApisDataSchedulerController {
     }
 
     /**
-     * 학교 수집에 쓸 서비스 키를 고른다 — <b>한 건만 불러 보고 200 이 나오는 키</b>를 쓴다.
+     * 공공데이터포털에서 <b>전국 도시공원</b>을 받아 `map.park` 에 저장한다.
+     *
+     * <p>부동산 지도의 <b>숲세권</b> 레이어와 단지 상세의 "주변 환경" 이 읽는다. 학교와 똑같이
+     * 원천이 위도·경도를 함께 주므로 지오코딩이 필요 없고, <b>면적(㎡)과 보유시설 글</b>
+     * (운동·유희·편익·교양·기타)이 함께 온다.
+     *
+     * <p><b>매일 04:40</b> — 학교(03:40)와 한 시간 떨어뜨렸다. 포털에 적힌 갱신주기는 "연간"
+     * 이지만 <b>지자체가 올린 자료를 매월 초에 병합</b>하므로, 날마다 보는 쪽이 늦게
+     * 알아채는 것보다 낫다. 한 페이지 1,000건이고 개발계정 하루 한도가 10,000회라
+     * 전부 받아도 한도에 한참 못 미친다.
+     *
+     * <p><b>처음 한 번은 손으로 부를 것</b> — `GET /scheduler/apis/park/list`.
+     *
+     * @return 오늘 <b>새로 생긴</b> 공원 수(적재한 전체 건수가 아니다)
+     */
+    @RequestMapping("/apis/park/list")
+    @Scheduled(cron = "0 40 04 * * *")
+    public int parkList() throws Exception {
+        final int requestPerPage = 1000;     // 표준데이터 한 페이지 상한(명세값)
+        final String base = parkApiBaseUrl;
+
+        // 활용신청은 **계정·서비스마다 따로** 걸린다 — 학교와 같은 이유로 되는 키를 먼저 고른다
+        String serviceKey = pickStandardDataKey(base, "공원");
+
+        List<Map<String, Object>> all = new ArrayList<>();
+        int pageNo = 1;
+
+        while (true) {
+            StringBuilder url = new StringBuilder(base)
+                    .append("?serviceKey=").append(serviceKey)
+                    .append("&pageNo=").append(pageNo)
+                    .append("&numOfRows=").append(requestPerPage)
+                    .append("&type=json");
+
+            List<Map<String, Object>> page = standardDataToList(url, "공원");
+            if (page == null || page.isEmpty()) break;
+
+            // 개편 때 항목 이름이 달라지면 **값만 조용히 비어** 들어온다 — 첫 페이지에 한 번 찍는다
+            if (pageNo == 1) {
+                log.info("공원 응답 항목 이름: {}", page.get(0).keySet());
+            }
+
+            all.addAll(page);
+            if (page.size() < requestPerPage) break;
+            pageNo++;
+
+            // 짧은 시간에 몰아 쏘면 429(호출 과다)에 걸린다 — 다른 수집과 같은 간격을 쓴다
+            Thread.sleep(requestDelayMs);
+        }
+
+        log.info("총 수집된 공원 건수: " + all.size());
+        if (all.isEmpty()) return 0;
+
+        int saved = apisDataService.insertParkInfo(all);
+        all.clear();
+        return saved;
+    }
+
+    /**
+     * 표준데이터 수집에 쓸 서비스 키를 고른다 — <b>한 건만 불러 보고 200 이 나오는 키</b>를 쓴다.
      *
      * <p>활용신청이 <b>계정·서비스마다 따로</b>라, 다른 수집이 잘 되는 키라도 이 데이터에는
      * 막혀 있을 수 있다(2026-12-09 실측: 주 키 403 · 예비 키 200). 되는 키가 없으면 주 키를
      * 그대로 돌려줘 **진짜 사유가 로그에 남게** 한다(조용히 0건으로 끝내지 않는다).
+     *
+     * @param label 로그에 찍을 데이터 이름("학교" · "공원"). 같은 틀을 쓰는 수집이 늘어나도
+     *              어느 수집의 키가 막혔는지 로그에서 가려진다
      */
-    private String pickSchoolKey(String baseUrl) {
+    private String pickStandardDataKey(String baseUrl, String label) {
         List<String> keys = candidateServiceKeys();
         for (int i = 0; i < keys.size(); i++) {
             String param = serviceKeyParamOf(keys.get(i));
-            if (schoolKeyWorks(baseUrl, param)) {
-                log.info("학교 수집: 서비스 키 {}번을 씁니다", i + 1);
+            if (standardDataKeyWorks(baseUrl, param)) {
+                log.info("{} 수집: 서비스 키 {}번을 씁니다", label, i + 1);
                 return param;
             }
-            log.warn("학교 수집: 서비스 키 {}번은 이 데이터에 쓸 수 없습니다(활용신청 전이거나 한도 소진)", i + 1);
+            log.warn("{} 수집: 서비스 키 {}번은 이 데이터에 쓸 수 없습니다(활용신청 전이거나 한도 소진)",
+                    label, i + 1);
         }
         return serviceKeyParamOf(apisServiceKey);
     }
 
     /** 키 하나로 한 건만 불러 본다. 200 이면 쓸 수 있는 키다. */
-    private static boolean schoolKeyWorks(String baseUrl, String keyParam) {
+    private static boolean standardDataKeyWorks(String baseUrl, String keyParam) {
         try {
             URI uri = new URI(baseUrl + "?serviceKey=" + keyParam + "&pageNo=1&numOfRows=1&type=json");
             HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
@@ -1035,14 +1106,16 @@ public class ApisDataSchedulerController {
     }
 
     /**
-     * 학교 응답 → 목록.
+     * 표준데이터 응답 → 목록(학교·공원이 함께 쓴다).
      *
      * <p><b>목록이 어느 키 아래 오는지를 못 박지 않는다.</b> 공공데이터포털은 서비스마다
      * `response.body.items` · `result` · `data` 로 제각각이고 개편 때 바뀌기도 한다 —
      * 눈에 보이는 순서대로 찾아 들어간다. 못 찾으면 본문 앞부분을 로그에 남겨
      * (키·주소가 아니라 <b>구조</b>를 보고) 고칠 수 있게 한다.
+     *
+     * @param label 로그에 찍을 데이터 이름("학교" · "공원")
      */
-    private static List<Map<String, Object>> schoolInfoToList(StringBuilder urlBuilder) {
+    private static List<Map<String, Object>> standardDataToList(StringBuilder urlBuilder, String label) {
         try {
             URI uri = new URI(urlBuilder.toString());
             HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
@@ -1059,7 +1132,7 @@ public class ApisDataSchedulerController {
             int status = connection.getResponseCode();
             if (status >= 400) {
                 String reason = readAll(connection.getErrorStream());
-                log.error("학교 수집 실패: HTTP {} · 서버가 보낸 사유: {}", status,
+                log.error("{} 수집 실패: HTTP {} · 서버가 보낸 사유: {}", label, status,
                         reason.isEmpty() ? "(본문 없음 — 활용신청 전이거나 주소가 다를 때 이렇다)"
                                          : reason.substring(0, Math.min(200, reason.length())));
                 return Collections.emptyList();
@@ -1070,14 +1143,14 @@ public class ApisDataSchedulerController {
             Map<String, Object> root = new ObjectMapper()
                     .readValue(sb.toString(), new TypeReference<Map<String, Object>>() {});
 
-            List<Map<String, Object>> items = digSchoolItems(root);
+            List<Map<String, Object>> items = digStandardItems(root);
             if (items == null) {
-                log.warn("학교 응답에서 목록을 찾지 못했습니다. 최상위 키: {}", root.keySet());
+                log.warn("{} 응답에서 목록을 찾지 못했습니다. 최상위 키: {}", label, root.keySet());
                 return Collections.emptyList();
             }
             return items;
         } catch (Exception e) {
-            log.error("학교 수집 실패: {}", e.getClass().getSimpleName());
+            log.error("{} 수집 실패: {}", label, e.getClass().getSimpleName());
             return Collections.emptyList();
         }
     }
@@ -1097,7 +1170,7 @@ public class ApisDataSchedulerController {
 
     /** 응답 구조를 따라 들어가며 목록을 찾는다(response.body.items / result / data / items). */
     @SuppressWarnings("unchecked")
-    private static List<Map<String, Object>> digSchoolItems(Map<String, Object> root) {
+    private static List<Map<String, Object>> digStandardItems(Map<String, Object> root) {
         Object node = root;
         for (String key : new String[]{"response", "body"}) {
             if (node instanceof Map<?, ?> map && map.get(key) != null) node = map.get(key);

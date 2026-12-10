@@ -755,6 +755,131 @@ public class ApisDataServiceImpl implements ApisDataService {
         return date == null ? null : date.toString();
     }
 
+    /**
+     * 도시공원 적재.
+     *
+     * <p>학교(`insertSchoolInfo`)와 같은 틀이다 — <b>뷰를 만들지 않고</b>(부동산 지도가 표를
+     * 직접 읽는다) 돌려주는 값은 <b>"오늘 새로 생긴 공원 수"</b> 다.
+     */
+    @Override
+    public int insertParkInfo(List<Map<String, Object>> item) throws Exception {
+        if (item == null || item.isEmpty()) return 0;
+
+        List<ParkInfoDto> rows = mapToParkInfoDtos(item);
+        // 지자체 자료를 병합한 것이라 같은 관리번호가 섞여 오는 경우가 있다
+        rows = DataTypeUtil.dedupeBy(rows, ParkInfoDto::getParkId);
+
+        if (rows.isEmpty()) {
+            log.info("저장할 공원 데이터가 없습니다.");
+            return 0;
+        }
+
+        log.info(">> 공원 저장 시작: 총 " + rows.size() + "건 (중복 제거 후)");
+
+        /*
+          **500 이 아니라 300 이다.** 보유시설 글이 길어(한 건에 수백 자) 바인드 파라미터가
+          학교보다 무겁다 — 한 묶음을 키우면 PostgreSQL 쪽 한도에 먼저 닿는다.
+        */
+        final int batchSize = 300;
+        int added = 0;      // 오늘 새로 생긴 공원
+        int updated = 0;    // 원래 있던 공원(면적·주소·시설만 갱신)
+        for (int i = 0; i < rows.size(); i += batchSize) {
+            List<ParkInfoDto> chunk = rows.subList(i, Math.min(i + batchSize, rows.size()));
+            for (String mark : mapper.insertParkInfo(chunk)) {
+                if ("new".equals(mark)) added++; else updated++;
+            }
+        }
+        log.info("공원 적재 완료: 새로 들어온 곳 {}곳 · 이미 있던 곳 {}곳", added, updated);
+        return added;
+    }
+
+    /**
+     * 응답 한 건 → DTO.
+     *
+     * <p><b>명세와 실제 응답의 이름이 다르다</b>(2026-12-10 첫 호출에서 확인). 포털 명세의
+     * "출력결과" 표에는 `PARK_NM` 처럼 <b>대문자 스네이크</b>로 적혀 있는데 <b>실제 JSON 은
+     * 카멜</b>이다(`parkNm` · `latitude` · `insttNm`). 명세만 믿고 한 이름으로 못 박았으면
+     * <b>모든 칸이 조용히 비어</b> 들어왔을 것이다 — `first()` 에 두 꼴을 함께 넣어 둔 것이
+     * 그대로 살렸다. 새 표준데이터를 붙일 때도 <b>한 이름만 적지 말 것.</b>
+     */
+    private List<ParkInfoDto> mapToParkInfoDtos(List<Map<String, Object>> list) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+
+        ObjectMapper json = new ObjectMapper();
+
+        return list.stream().map(m -> {
+            ParkInfoDto dto = new ParkInfoDto();
+
+            dto.setParkNm(toStr(first(m, "PARK_NM", "parkNm")));
+            dto.setParkSe(toStr(first(m, "PARK_SE", "parkSe")));
+            dto.setRdnmadr(toStr(first(m, "RDNMADR", "rdnmadr")));
+            dto.setLnmadr(toStr(first(m, "LNMADR", "lnmadr")));
+            dto.setParkAr(toDouble(first(m, "PARK_AR", "parkAr")));
+
+            dto.setMvmFclty(toStr(first(m, "MVM_FCLTY", "mvmFclty")));            // 운동시설
+            dto.setAmsmtFclty(toStr(first(m, "AMSMT_FCLTY", "amsmtFclty")));      // 유희시설(놀이터)
+            dto.setCnvnncFclty(toStr(first(m, "CNVNNC_FCLTY", "cnvnncFclty")));   // 편익시설
+            dto.setCltrFclty(toStr(first(m, "CLTR_FCLTY", "cltrFclty")));         // 교양시설
+            dto.setEtcFclty(toStr(first(m, "ETC_FCLTY", "etcFclty")));            // 기타시설
+
+            dto.setAppnNtfcDate(dateText(first(m, "APPN_NTFC_DATE", "appnNtfcDate")));
+            dto.setInstitutionNm(toStr(first(m, "INSTITUTION_NM", "institutionNm")));
+            dto.setPhoneNumber(toStr(first(m, "PHONE_NUMBER", "phoneNumber")));
+            dto.setInsttNm(toStr(first(m, "instt_nm", "INSTT_NM", "insttNm")));
+            dto.setReferenceDate(dateText(first(m, "REFERENCE_DATE", "referenceDate")));
+
+            dto.setLat(toDouble(first(m, "LATITUDE", "latitude")));
+            dto.setLon(toDouble(first(m, "LONGITUDE", "longitude")));
+
+            dto.setParkId(parkKeyOf(toStr(first(m, "MANAGE_NO", "manageNo")), dto));
+
+            try {
+                dto.setRawJson(json.writeValueAsString(m));
+            } catch (Exception e) {
+                dto.setRawJson(null);   // 원본 보관은 덤이다 — 실패해도 적재를 막지 않는다
+            }
+            return dto;
+        })
+        // 이름이나 좌표가 없는 행은 버린다(지도에 찍을 수 없다)
+        .filter(d -> d.getParkNm() != null && !d.getParkNm().isBlank()
+                && d.getLat() != null && d.getLon() != null)
+        .collect(Collectors.toList());
+    }
+
+    /**
+     * 공원 기본키 — <b>관리번호 + 좌표</b>(`41220-00093@36.9926,127.0724`).
+     *
+     * <p><b>관리번호만으로는 안 된다</b>(2026-12-10 첫 수집에서 드러났다). 전국 18,558건 중
+     * 관리번호가 겹치는 행이 <b>1,531건</b>이고, 그중 <b>751건은 서로 다른 공원</b>이다
+     * (예: `29200-00038` 이 광주 신안어린이공원과 광산구 우리뜰에 함께 붙어 있다). 번호만
+     * 열쇠로 쓰면 그 751곳이 <b>조용히 지도에서 사라진다.</b>
+     *
+     * <p><b>이름은 넣지 않는다.</b> 같은 공원이 기관을 옮겨 다시 등록되면서 이름만 다르게
+     * 적히는 경우가 150건 있다("무지개" vs "무지개공원", 광주광역시 vs 전남광주통합특별시).
+     * 이름을 넣으면 <b>같은 자리에 점이 둘</b> 생긴다 — 넣지 않으면 한 행으로 합쳐진다.
+     *
+     * <p><b>좌표는 소수 넷째 자리(약 11m)로 반올림</b>해 붙인다. 원천이 좌표를 미세하게
+     * 보정해도 같은 행으로 남게 하기 위해서다. 그보다 크게 옮기면 새 행이 생기므로,
+     * 오래 갱신되지 않은 행 정리는 `collected_on` 으로 한다(`db/map/map_park.sql` 참고).
+     *
+     * <p>관리번호가 비어 오면(지금 자료에는 없다) 제공기관·이름·좌표로 <b>대신 만든다</b> —
+     * 버리면 그만큼 공원이 지도에서 빠진다. 그 키는 `X-` 로 시작해 원천 번호와 구분된다.
+     */
+    private static String parkKeyOf(String manageNo, ParkInfoDto dto) {
+        String spot = coordKey(dto.getLat()) + "," + coordKey(dto.getLon());
+        if (manageNo != null && !manageNo.isBlank()) {
+            return manageNo.trim() + "@" + spot;
+        }
+        String seed = (dto.getInsttNm() == null ? "" : dto.getInsttNm()) + "|"
+                + (dto.getParkNm() == null ? "" : dto.getParkNm()) + "|" + spot;
+        return "X-" + Integer.toHexString(seed.hashCode());
+    }
+
+    /** 좌표를 소수 넷째 자리(약 11m)로 고정한 글자. 자리 수를 늘리면 미세 보정마다 새 행이 생긴다. */
+    private static String coordKey(Double value) {
+        return value == null ? "x" : String.format(java.util.Locale.ROOT, "%.4f", value);
+    }
+
     private List<FcltInfoDto> mapToFcltInfoDtos(List<Map<String, Object>> list) {
         if (list == null || list.isEmpty()) return Collections.emptyList();
 
