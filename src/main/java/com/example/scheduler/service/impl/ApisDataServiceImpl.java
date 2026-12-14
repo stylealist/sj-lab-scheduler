@@ -880,6 +880,270 @@ public class ApisDataServiceImpl implements ApisDataService {
         return value == null ? "x" : String.format(java.util.Locale.ROOT, "%.4f", value);
     }
 
+    /**
+     * 어린이집 적재 — `map.daycare`.
+     *
+     * <p><b>항목의 영문 이름을 포털이 공개하지 않는다</b>(2026-12-10 확인: 한글 이름만 적혀
+     * 있고 활용신청 전에는 한 건도 못 불러 본다). 그래서 후보 이름을 넉넉히 늘어놓고,
+     * <b>한 건도 못 읽으면 실제 항목 이름을 로그에 찍는다</b> — 공원에서 겪은 "값만 조용히
+     * 비는" 일을 되풀이하지 않기 위한 장치다.
+     */
+    @Override
+    @Transactional
+    public int insertDaycareInfo(List<Map<String, Object>> item) throws Exception {
+        if (item == null || item.isEmpty()) return 0;
+
+        List<DaycareInfoDto> rows = mapToDaycareInfoDtos(item);
+        warnIfNothingMapped("어린이집", item, rows.size());
+        rows = DataTypeUtil.dedupeBy(rows, DaycareInfoDto::getDaycareId);
+        if (rows.isEmpty()) return 0;
+
+        log.info(">> 어린이집 저장 시작: 총 " + rows.size() + "건 (중복 제거 후)");
+
+        final int batchSize = 500;
+        int added = 0, updated = 0;
+        for (int i = 0; i < rows.size(); i += batchSize) {
+            List<DaycareInfoDto> chunk = rows.subList(i, Math.min(i + batchSize, rows.size()));
+            for (String mark : mapper.insertDaycareInfo(chunk)) {
+                if ("new".equals(mark)) added++; else updated++;
+            }
+        }
+        log.info("어린이집 적재 완료: 새로 들어온 곳 {}곳 · 이미 있던 곳 {}곳", added, updated);
+        return added;
+    }
+
+    /** 도서관 적재 — `map.library`. */
+    @Override
+    @Transactional
+    public int insertLibraryInfo(List<Map<String, Object>> item) throws Exception {
+        if (item == null || item.isEmpty()) return 0;
+
+        List<LibraryInfoDto> rows = mapToLibraryInfoDtos(item);
+        warnIfNothingMapped("도서관", item, rows.size());
+        rows = DataTypeUtil.dedupeBy(rows, LibraryInfoDto::getLibraryId);
+        if (rows.isEmpty()) return 0;
+
+        log.info(">> 도서관 저장 시작: 총 " + rows.size() + "건 (중복 제거 후)");
+
+        final int batchSize = 500;
+        int added = 0, updated = 0;
+        for (int i = 0; i < rows.size(); i += batchSize) {
+            List<LibraryInfoDto> chunk = rows.subList(i, Math.min(i + batchSize, rows.size()));
+            for (String mark : mapper.insertLibraryInfo(chunk)) {
+                if ("new".equals(mark)) added++; else updated++;
+            }
+        }
+        log.info("도서관 적재 완료: 새로 들어온 곳 {}곳 · 이미 있던 곳 {}곳", added, updated);
+        return added;
+    }
+
+    /** 전통시장 적재 — `map.market`. */
+    @Override
+    @Transactional
+    public int insertMarketInfo(List<Map<String, Object>> item) throws Exception {
+        if (item == null || item.isEmpty()) return 0;
+
+        List<MarketInfoDto> rows = mapToMarketInfoDtos(item);
+        warnIfNothingMapped("전통시장", item, rows.size());
+        rows = DataTypeUtil.dedupeBy(rows, MarketInfoDto::getMarketId);
+        if (rows.isEmpty()) return 0;
+
+        log.info(">> 전통시장 저장 시작: 총 " + rows.size() + "건 (중복 제거 후)");
+
+        final int batchSize = 300;      // 취급 품목 글이 길어 공원과 같은 크기로 둔다
+        int added = 0, updated = 0;
+        for (int i = 0; i < rows.size(); i += batchSize) {
+            List<MarketInfoDto> chunk = rows.subList(i, Math.min(i + batchSize, rows.size()));
+            for (String mark : mapper.insertMarketInfo(chunk)) {
+                if ("new".equals(mark)) added++; else updated++;
+            }
+        }
+        log.info("전통시장 적재 완료: 새로 들어온 곳 {}곳 · 이미 있던 곳 {}곳", added, updated);
+        return added;
+    }
+
+    /**
+     * <b>받아 왔는데 쓸 수 있는 행이 없으면 크게 알린다.</b>
+     *
+     * <p>원천이 항목 이름을 바꾸면 적재는 "0건" 으로 조용히 끝나고, 로그만 보면 <b>자료가
+     * 없는 것</b>과 구분되지 않는다(공원에서 실제로 겪었다). 받은 건수와 <b>실제 항목 이름</b>
+     * 을 함께 찍어 두면 그 자리에서 무엇을 고쳐야 하는지 보인다.
+     */
+    private void warnIfNothingMapped(String label, List<Map<String, Object>> raw, int mappedCount) {
+        if (mappedCount > 0 || raw == null || raw.isEmpty()) return;
+        log.error("{} 을 {}건 받았는데 쓸 수 있는 행이 0건이다 — 항목 이름이 바뀐 것 같다. 실제 이름: {}",
+                label, raw.size(), raw.get(0).keySet());
+    }
+
+    /**
+     * 응답 한 건 → 어린이집 DTO.
+     *
+     * <p>영문 이름을 확인할 수 없어 <b>세 꼴을 함께 후보로 둔다</b> — 대문자 스네이크
+     * (`CRNAME`) · 소문자 붙여쓰기(`crname`) · 카멜(`crName`). 공원에서 명세는 대문자인데
+     * 실제는 카멜이었으므로, 어느 하나로 못 박는 것이 가장 위험하다.
+     */
+    private List<DaycareInfoDto> mapToDaycareInfoDtos(List<Map<String, Object>> list) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+
+        ObjectMapper json = new ObjectMapper();
+
+        return list.stream().map(m -> {
+            DaycareInfoDto dto = new DaycareInfoDto();
+
+            dto.setDaycareNm(toStr(first(m, "CRNAME", "crname", "crName", "CHLD_HS_NM", "chldHsNm", "daycareNm")));
+            dto.setDaycareSe(toStr(first(m, "CRTYPENAME", "crtypename", "crTypeName", "CHLD_HS_SE", "chldHsSe")));
+            dto.setOperStatus(toStr(first(m, "CRSTATUSNAME", "crstatusname", "crStatusName", "OPER_PTCN_NM", "operPtcnNm")));
+
+            dto.setRdnmadr(toStr(first(m, "CRADDR", "craddr", "crAddr", "RDNMADR", "rdnmadr", "LNMADR", "lnmadr")));
+            dto.setZipCode(toStr(first(m, "ZIPCODE", "zipcode", "zipCode", "ZIP_CODE")));
+            dto.setPhoneNumber(toStr(first(m, "CRTELNO", "crtelno", "crTelno", "PHONE_NUMBER", "phoneNumber")));
+            dto.setHomepageUrl(toStr(first(m, "CRHOME", "crhome", "HOMEPAGE_URL", "homepageUrl")));
+
+            dto.setCapacityCnt(toInt(first(m, "CRCAPAT", "crcapat", "crCapat", "FXNUM", "fxnum")));
+            dto.setCurrentCnt(toInt(first(m, "CRCHCNT", "crchcnt", "crChcnt", "NOW_NUM", "nowNum")));
+            dto.setRoomCnt(toInt(first(m, "NRTRROOMCNT", "nrtrroomcnt", "nrtrRoomCnt")));
+            dto.setPlaygrndCnt(toInt(first(m, "PLAYGRNDCNT", "playgrndcnt", "playgrndCnt", "PLGRD_CO", "plgrdCo")));
+            dto.setCctvCnt(toInt(first(m, "CCTVINSTLCNT", "cctvinstlcnt", "cctvInstlCnt", "CCTV_INSTL_CO", "cctvInstlCo")));
+            dto.setTeacherCnt(toInt(first(m, "CRTEACHERCNT", "crteachercnt", "crTeacherCnt", "TCHR_CO", "tchrCo")));
+
+            dto.setBusYn(toStr(first(m, "CRCOMMUTEVHCLEYN", "crcommutevhcleyn", "COMMUTING_VHCLE_OPER_AT", "commutingVhcleOperAt")));
+            dto.setAthrzDate(dateText(first(m, "CRCNFMDT", "crcnfmdt", "crCnfmDt", "ATHRZ_DE", "athrzDe")));
+            dto.setReferenceDate(dateText(first(m, "REFERENCE_DATE", "referenceDate", "DATADAY", "dataday")));
+
+            dto.setLat(toDouble(first(m, "LATITUDE", "latitude", "LA", "la", "LAT", "lat")));
+            dto.setLon(toDouble(first(m, "LONGITUDE", "longitude", "LO", "lo", "LON", "lon")));
+
+            dto.setDaycareId(spotKeyOf(dto.getDaycareNm(), dto.getLat(), dto.getLon()));
+
+            try {
+                dto.setRawJson(json.writeValueAsString(m));
+            } catch (Exception e) {
+                dto.setRawJson(null);
+            }
+            return dto;
+        })
+        // 이름이나 좌표가 없는 행은 버린다(지도에 찍을 수 없다)
+        .filter(d -> d.getDaycareNm() != null && !d.getDaycareNm().isBlank()
+                && d.getLat() != null && d.getLon() != null)
+        .collect(Collectors.toList());
+    }
+
+    /**
+     * 응답 한 건 → 도서관 DTO.
+     *
+     * <p>명세의 닫는 시각 이름에 <b>오타</b>가 있다(`WEEKDAY_OPER_COLSE_HHMM`) — 바로잡힐
+     * 수도 있어 두 꼴을 함께 후보로 둔다.
+     */
+    private List<LibraryInfoDto> mapToLibraryInfoDtos(List<Map<String, Object>> list) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+
+        ObjectMapper json = new ObjectMapper();
+
+        return list.stream().map(m -> {
+            LibraryInfoDto dto = new LibraryInfoDto();
+
+            dto.setLibraryNm(toStr(first(m, "LBRRY_NM", "lbrryNm")));
+            dto.setLibrarySe(toStr(first(m, "LBRRY_SE", "lbrrySe")));
+            dto.setCtprvnNm(toStr(first(m, "CTPRVN_NM", "ctprvnNm")));
+            dto.setSignguNm(toStr(first(m, "SIGNGU_NM", "signguNm")));
+            dto.setRdnmadr(toStr(first(m, "RDNMADR", "rdnmadr")));
+
+            dto.setCloseDay(toStr(first(m, "CLOSE_DAY", "closeDay")));
+            dto.setWeekdayOpen(toStr(first(m, "WEEKDAY_OPER_OPEN_HHMM", "weekdayOperOpenHhmm")));
+            dto.setWeekdayClose(toStr(first(m,
+                    "WEEKDAY_OPER_COLSE_HHMM", "weekdayOperColseHhmm",     // 명세에 적힌 오타 꼴
+                    "WEEKDAY_OPER_CLOSE_HHMM", "weekdayOperCloseHhmm")));  // 바로잡혔을 때
+
+            dto.setSeatCnt(toInt(first(m, "SEAT_CO", "seatCo")));
+            dto.setBookCnt(toInt(first(m, "BOOK_CO", "bookCo")));
+            dto.setOperInstttCnt(toInt(first(m, "PBLICTN_CO", "pblictnCo")));
+            dto.setNonBookCnt(toInt(first(m, "NONE_BOOK_CO", "noneBookCo")));
+
+            dto.setOperInstitution(toStr(first(m, "OPER_INSTITUTION_NM", "operInstitutionNm")));
+            dto.setPhoneNumber(toStr(first(m, "PHONE_NUMBER", "phoneNumber")));
+            dto.setHomepageUrl(toStr(first(m, "HOMEPAGE_URL", "homepageUrl")));
+            dto.setReferenceDate(dateText(first(m, "REFERENCE_DATE", "referenceDate")));
+
+            dto.setLat(toDouble(first(m, "LATITUDE", "latitude")));
+            dto.setLon(toDouble(first(m, "LONGITUDE", "longitude")));
+
+            dto.setLibraryId(spotKeyOf(dto.getLibraryNm(), dto.getLat(), dto.getLon()));
+
+            try {
+                dto.setRawJson(json.writeValueAsString(m));
+            } catch (Exception e) {
+                dto.setRawJson(null);
+            }
+            return dto;
+        })
+        .filter(d -> d.getLibraryNm() != null && !d.getLibraryNm().isBlank()
+                && d.getLat() != null && d.getLon() != null)
+        .collect(Collectors.toList());
+    }
+
+    /** 응답 한 건 → 전통시장 DTO. 명세는 카멜인데 공원 사례가 있어 대문자 꼴도 함께 둔다. */
+    private List<MarketInfoDto> mapToMarketInfoDtos(List<Map<String, Object>> list) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+
+        ObjectMapper json = new ObjectMapper();
+
+        return list.stream().map(m -> {
+            MarketInfoDto dto = new MarketInfoDto();
+
+            dto.setMarketNm(toStr(first(m, "MRKT_NM", "mrktNm")));
+            dto.setMarketSe(toStr(first(m, "MRKT_TYPE", "mrktType")));
+            dto.setEstblCycle(toStr(first(m, "MRKT_ESTBL_CYCLE", "mrktEstblCycle")));
+
+            dto.setRdnmadr(toStr(first(m, "RDNMADR", "rdnmadr")));
+            dto.setLnmadr(toStr(first(m, "LNMADR", "lnmadr")));
+
+            dto.setStorCnt(toInt(first(m, "STOR_NUMBER", "storNumber")));
+            dto.setTrtmntPrdlst(toStr(first(m, "TRTMNT_PRDLST", "trtmntPrdlst")));
+            dto.setUseGcct(toStr(first(m, "USE_GCCT", "useGcct")));
+            dto.setToiletYn(toStr(first(m, "PBLIC_TOILET_YN", "pblicToiletYn")));
+            dto.setParkingYn(toStr(first(m, "PRKPLCE_YN", "prkplceYn")));
+            dto.setEstblYear(toStr(first(m, "ESTBL_YEAR", "estblYear")));
+
+            dto.setPhoneNumber(toStr(first(m, "PHONE_NUMBER", "phoneNumber")));
+            dto.setHomepageUrl(toStr(first(m, "HOMEPAGE_URL", "homepageUrl")));
+            dto.setInsttNm(toStr(first(m, "instt_nm", "INSTT_NM", "insttNm")));
+            dto.setReferenceDate(dateText(first(m, "REFERENCE_DATE", "referenceDate")));
+
+            dto.setLat(toDouble(first(m, "LATITUDE", "latitude")));
+            dto.setLon(toDouble(first(m, "LONGITUDE", "longitude")));
+
+            dto.setMarketId(spotKeyOf(dto.getMarketNm(), dto.getLat(), dto.getLon()));
+
+            try {
+                dto.setRawJson(json.writeValueAsString(m));
+            } catch (Exception e) {
+                dto.setRawJson(null);
+            }
+            return dto;
+        })
+        .filter(d -> d.getMarketNm() != null && !d.getMarketNm().isBlank()
+                && d.getLat() != null && d.getLon() != null)
+        .collect(Collectors.toList());
+    }
+
+    /**
+     * <b>이름 + 좌표</b>로 만드는 기본키(`행복어린이집@37.5012,127.0396`).
+     *
+     * <p>어린이집 · 도서관 · 전통시장은 <b>원천이 고유번호를 주지 않는다.</b> 공원에서 배운
+     * 그대로 좌표를 함께 붙인다 — 같은 이름이 전국에 수십 곳이라(`중앙도서관` ·
+     * `중앙시장`) 이름만으로는 서로를 덮어쓴다.
+     *
+     * <p>공원과 <b>반대로 이름을 넣는다.</b> 공원은 관리번호가 있어 이름을 빼는 쪽이 맞았지만
+     * 여기는 번호가 없어 이름을 빼면 열쇠가 좌표뿐이 된다 — 한 건물에 두 시설이 있으면
+     * 한쪽이 사라진다. 대신 이름이 고쳐 적히면 새 행이 생기므로 오래 갱신되지 않은 행은
+     * `collected_on` 으로 정리한다.
+     */
+    private static String spotKeyOf(String name, Double lat, Double lon) {
+        String base = name == null ? "" : name.trim();
+        if (base.length() > 120) base = base.substring(0, 120);   // 키 길이 상한(표의 varchar(200))
+        return base + "@" + coordKey(lat) + "," + coordKey(lon);
+    }
+
     private List<FcltInfoDto> mapToFcltInfoDtos(List<Map<String, Object>> list) {
         if (list == null || list.isEmpty()) return Collections.emptyList();
 

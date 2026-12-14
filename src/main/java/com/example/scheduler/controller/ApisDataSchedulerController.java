@@ -71,6 +71,15 @@ public class ApisDataSchedulerController {
      *
      * <p>학교와 같은 이유로 <b>설정값</b>이다 — 바꿀 때는 `PARK_API_BASE_URL` 만 고친다.
      */
+    @Value("${daycare.api.base-url:https://api.data.go.kr/openapi/tn_pubr_public_child_house_api}")
+    private String daycareApiBaseUrl;
+
+    @Value("${library.api.base-url:https://api.data.go.kr/openapi/tn_pubr_public_lbrry_api}")
+    private String libraryApiBaseUrl;
+
+    @Value("${market.api.base-url:https://api.data.go.kr/openapi/tn_pubr_public_trdit_mrkt_api}")
+    private String marketApiBaseUrl;
+
     @Value("${park.api.base-url:https://api.data.go.kr/openapi/tn_pubr_public_cty_park_info_api}")
     private String parkApiBaseUrl;
 
@@ -957,47 +966,9 @@ public class ApisDataSchedulerController {
     @RequestMapping("/apis/school/list")
     @Scheduled(cron = "0 40 03 * * *")
     public int schoolList() throws Exception {
-        final int requestPerPage = 1000;     // 표준데이터 한 페이지 상한
-        final String base = schoolApiBaseUrl;
-
-        /*
-          **쓸 수 있는 키를 먼저 고른다**(2026-12-09 실제로 겪은 일). 공공데이터포털의 활용신청은
-          **계정·서비스마다 따로** 걸려서, 주 키로는 403 인데 예비 키로는 200 이 나올 수 있다.
-          키를 하나로 못 박아 두면 그 사실이 "수집 0건" 으로만 보여 원인을 찾기 어렵다.
-        */
-        String serviceKey = pickStandardDataKey(base, "학교");
-
-        List<Map<String, Object>> all = new ArrayList<>();
-        int pageNo = 1;
-
-        while (true) {
-            StringBuilder url = new StringBuilder(base)
-                    .append("?serviceKey=").append(serviceKey)
-                    .append("&pageNo=").append(pageNo)
-                    .append("&numOfRows=").append(requestPerPage)
-                    .append("&type=json");
-
-            List<Map<String, Object>> page = standardDataToList(url, "학교");
-            if (page == null || page.isEmpty()) break;
-
-            if (pageNo == 1) {
-                log.info("학교 응답 항목 이름: {}", page.get(0).keySet());
-            }
-
-            all.addAll(page);
-            if (page.size() < requestPerPage) break;
-            pageNo++;
-
-            // 짧은 시간에 몰아 쏘면 429(호출 과다)에 걸린다 — 다른 수집과 같은 간격을 쓴다
-            Thread.sleep(requestDelayMs);
-        }
-
-        log.info("총 수집된 학교 건수: " + all.size());
+        List<Map<String, Object>> all = collectStandardData(schoolApiBaseUrl, "학교");
         if (all.isEmpty()) return 0;
-
-        int saved = apisDataService.insertSchoolInfo(all);
-        all.clear();
-        return saved;
+        return apisDataService.insertSchoolInfo(all);
     }
 
     /**
@@ -1019,28 +990,44 @@ public class ApisDataSchedulerController {
     @RequestMapping("/apis/park/list")
     @Scheduled(cron = "0 40 04 * * *")
     public int parkList() throws Exception {
-        final int requestPerPage = 1000;     // 표준데이터 한 페이지 상한(명세값)
-        final String base = parkApiBaseUrl;
+        List<Map<String, Object>> all = collectStandardData(parkApiBaseUrl, "공원");
+        if (all.isEmpty()) return 0;
+        return apisDataService.insertParkInfo(all);
+    }
 
-        // 활용신청은 **계정·서비스마다 따로** 걸린다 — 학교와 같은 이유로 되는 키를 먼저 고른다
-        String serviceKey = pickStandardDataKey(base, "공원");
+    /**
+     * 공공데이터포털 <b>표준데이터</b> 한 종류를 끝까지 받아 온다.
+     *
+     * <p>학교 · 공원 · 어린이집 · 도서관 · 전통시장이 <b>같은 틀</b>이라 한 곳으로 모았다
+     * (2026-12-10). 종전에는 수집마다 같은 페이지 반복문이 복사돼 있어, 한 군데를 고치면
+     * 나머지가 그대로 남았다.
+     *
+     * <p>하는 일 세 가지: ① <b>되는 키 고르기</b>(활용신청이 계정·서비스마다 따로 걸린다)
+     * ② 페이지 끝까지 반복(한 페이지 1,000건 · 사이에 쉬어 429 를 피한다)
+     * ③ <b>첫 페이지의 항목 이름을 로그에 찍기</b> — 원천이 이름을 바꾸면 값만 조용히
+     * 비어 들어오는데, 그때 로그만 보면 바로 안다.
+     *
+     * @param label 로그에 찍을 이름("학교" · "공원" …). 어느 수집인지 가려진다
+     */
+    private List<Map<String, Object>> collectStandardData(String baseUrl, String label) throws Exception {
+        final int requestPerPage = 1000;     // 표준데이터 한 페이지 상한(명세값)
+        String serviceKey = pickStandardDataKey(baseUrl, label);
 
         List<Map<String, Object>> all = new ArrayList<>();
         int pageNo = 1;
 
         while (true) {
-            StringBuilder url = new StringBuilder(base)
+            StringBuilder url = new StringBuilder(baseUrl)
                     .append("?serviceKey=").append(serviceKey)
                     .append("&pageNo=").append(pageNo)
                     .append("&numOfRows=").append(requestPerPage)
                     .append("&type=json");
 
-            List<Map<String, Object>> page = standardDataToList(url, "공원");
+            List<Map<String, Object>> page = standardDataToList(url, label);
             if (page == null || page.isEmpty()) break;
 
-            // 개편 때 항목 이름이 달라지면 **값만 조용히 비어** 들어온다 — 첫 페이지에 한 번 찍는다
             if (pageNo == 1) {
-                log.info("공원 응답 항목 이름: {}", page.get(0).keySet());
+                log.info("{} 응답 항목 이름: {}", label, page.get(0).keySet());
             }
 
             all.addAll(page);
@@ -1051,12 +1038,64 @@ public class ApisDataSchedulerController {
             Thread.sleep(requestDelayMs);
         }
 
-        log.info("총 수집된 공원 건수: " + all.size());
-        if (all.isEmpty()) return 0;
+        log.info("총 수집된 {} 건수: {}", label, all.size());
+        return all;
+    }
 
-        int saved = apisDataService.insertParkInfo(all);
-        all.clear();
-        return saved;
+    /**
+     * 공공데이터포털에서 <b>전국 어린이집</b>을 받아 `map.daycare` 에 저장한다.
+     *
+     * <p>부동산 지도의 <b>보육</b> 레이어와 단지 상세의 "주변 환경" 이 읽는다. 학교는 넣었는데
+     * <b>초등학교 들어가기 전 아이</b>를 키우는 집에는 이쪽이 먼저다. 위도·경도가 함께 오므로
+     * 지오코딩이 필요 없고, <b>정원과 현원</b>이 함께 와 "이 동네는 자리가 있는가" 까지 보인다.
+     *
+     * <p><b>매일 03:10</b> — 학교(03:40)·공원(04:40)과 겹치지 않게 앞에 둔다.
+     *
+     * @return 오늘 <b>새로 생긴</b> 어린이집 수
+     */
+    @RequestMapping("/apis/daycare/list")
+    @Scheduled(cron = "0 10 03 * * *")
+    public int daycareList() throws Exception {
+        List<Map<String, Object>> all = collectStandardData(daycareApiBaseUrl, "어린이집");
+        if (all.isEmpty()) return 0;
+        return apisDataService.insertDaycareInfo(all);
+    }
+
+    /**
+     * 공공데이터포털에서 <b>전국 도서관</b>을 받아 `map.library` 에 저장한다.
+     *
+     * <p>부동산 지도의 <b>교육</b> 묶음이 읽는다. 장서 수 · 좌석 수 · 휴관일 · 평일 운영시간이
+     * 함께 와, 같은 "도서관" 이라도 규모가 드러난다.
+     *
+     * <p><b>매일 05:10</b>.
+     *
+     * @return 오늘 <b>새로 생긴</b> 도서관 수
+     */
+    @RequestMapping("/apis/library/list")
+    @Scheduled(cron = "0 10 05 * * *")
+    public int libraryList() throws Exception {
+        List<Map<String, Object>> all = collectStandardData(libraryApiBaseUrl, "도서관");
+        if (all.isEmpty()) return 0;
+        return apisDataService.insertLibraryInfo(all);
+    }
+
+    /**
+     * 공공데이터포털에서 <b>전국 전통시장</b>을 받아 `map.market` 에 저장한다.
+     *
+     * <p>부동산 지도의 <b>생활·편의</b> 묶음이 읽는다. 대형마트는 <b>전국을 아우르는 공개
+     * 데이터가 없어</b>(지자체마다 따로 올린다) 장을 보는 곳으로는 이쪽이 전국을 덮는
+     * 유일한 자료다. 점포 수 · 취급 품목 · 주차장 여부가 함께 온다.
+     *
+     * <p><b>매일 05:40</b>.
+     *
+     * @return 오늘 <b>새로 생긴</b> 전통시장 수
+     */
+    @RequestMapping("/apis/market/list")
+    @Scheduled(cron = "0 40 05 * * *")
+    public int marketList() throws Exception {
+        List<Map<String, Object>> all = collectStandardData(marketApiBaseUrl, "전통시장");
+        if (all.isEmpty()) return 0;
+        return apisDataService.insertMarketInfo(all);
     }
 
     /**

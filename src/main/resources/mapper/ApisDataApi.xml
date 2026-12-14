@@ -1187,6 +1187,241 @@
         RETURNING case when xmax = 0 then 'new' else 'upd' end
     </select>
 
+    <!--
+      어린이집 · 도서관 · 전통시장 적재 — 부동산 지도의 보육 · 교육 · 생활 묶음이 읽는다.
+      학교·공원과 **같은 규칙**이다: 좌표는 4326 → **3857** 로 바꿔 담고,
+      `ON CONFLICT DO UPDATE` + `coalesce` 로 **빈 값이 기존 값을 지우지 않게** 한다.
+      세 표의 기본키는 **"이름@좌표"** 다(원천이 고유번호를 주지 않는다).
+    -->
+    <select id="insertDaycareInfo" parameterType="java.util.List" resultType="string">
+        INSERT INTO map.daycare (
+            daycare_id, daycare_nm, daycare_se, oper_status, rdnmadr, zip_code,
+            phone_number, homepage_url, capacity_cnt, current_cnt, room_cnt,
+            playgrnd_cnt, cctv_cnt, teacher_cnt, bus_yn, athrz_date,
+            lat, lon, geom, raw, reference_date, collected_on, created_at, updated_at
+        )
+        SELECT
+            v.daycare_id, v.daycare_nm, v.daycare_se, v.oper_status, v.rdnmadr, v.zip_code,
+            v.phone_number, v.homepage_url, v.capacity_cnt, v.current_cnt, v.room_cnt,
+            v.playgrnd_cnt, v.cctv_cnt, v.teacher_cnt, v.bus_yn, v.athrz_date,
+            v.lat, v.lon,
+            CASE
+                WHEN v.lat IS NOT NULL AND v.lon IS NOT NULL
+                THEN ST_Transform(ST_SetSRID(ST_MakePoint(v.lon, v.lat), 4326), 3857)
+                ELSE NULL
+            END AS geom,
+            v.raw, v.reference_date, CURRENT_DATE, now(), now()
+        FROM (
+            VALUES
+            <foreach collection="list" item="i" separator=",">
+                (
+                    #{i.daycareId},
+                    #{i.daycareNm},
+                    #{i.daycareSe},
+                    #{i.operStatus},
+                    #{i.rdnmadr},
+                    #{i.zipCode},
+                    #{i.phoneNumber},
+                    #{i.homepageUrl},
+                    CAST(#{i.capacityCnt} AS integer),
+                    CAST(#{i.currentCnt} AS integer),
+                    CAST(#{i.roomCnt} AS integer),
+                    CAST(#{i.playgrndCnt} AS integer),
+                    CAST(#{i.cctvCnt} AS integer),
+                    CAST(#{i.teacherCnt} AS integer),
+                    #{i.busYn},
+                    CAST(#{i.athrzDate} AS date),
+                    CAST(#{i.lat} AS double precision),
+                    CAST(#{i.lon} AS double precision),
+                    CAST(#{i.rawJson} AS jsonb),
+                    CAST(#{i.referenceDate} AS date)
+                )
+            </foreach>
+        ) AS v(
+            daycare_id, daycare_nm, daycare_se, oper_status, rdnmadr, zip_code,
+            phone_number, homepage_url, capacity_cnt, current_cnt, room_cnt,
+            playgrnd_cnt, cctv_cnt, teacher_cnt, bus_yn, athrz_date,
+            lat, lon, raw, reference_date
+        )
+        ON CONFLICT (daycare_id) DO UPDATE SET
+            daycare_nm     = coalesce(EXCLUDED.daycare_nm,     map.daycare.daycare_nm),
+            daycare_se     = coalesce(EXCLUDED.daycare_se,     map.daycare.daycare_se),
+            oper_status    = coalesce(EXCLUDED.oper_status,    map.daycare.oper_status),
+            rdnmadr        = coalesce(EXCLUDED.rdnmadr,        map.daycare.rdnmadr),
+            zip_code       = coalesce(EXCLUDED.zip_code,       map.daycare.zip_code),
+            phone_number   = coalesce(EXCLUDED.phone_number,   map.daycare.phone_number),
+            homepage_url   = coalesce(EXCLUDED.homepage_url,   map.daycare.homepage_url),
+            capacity_cnt   = coalesce(EXCLUDED.capacity_cnt,   map.daycare.capacity_cnt),
+            current_cnt    = coalesce(EXCLUDED.current_cnt,    map.daycare.current_cnt),
+            room_cnt       = coalesce(EXCLUDED.room_cnt,       map.daycare.room_cnt),
+            playgrnd_cnt   = coalesce(EXCLUDED.playgrnd_cnt,   map.daycare.playgrnd_cnt),
+            cctv_cnt       = coalesce(EXCLUDED.cctv_cnt,       map.daycare.cctv_cnt),
+            teacher_cnt    = coalesce(EXCLUDED.teacher_cnt,    map.daycare.teacher_cnt),
+            bus_yn         = coalesce(EXCLUDED.bus_yn,         map.daycare.bus_yn),
+            athrz_date     = coalesce(EXCLUDED.athrz_date,     map.daycare.athrz_date),
+            lat            = coalesce(EXCLUDED.lat,            map.daycare.lat),
+            lon            = coalesce(EXCLUDED.lon,            map.daycare.lon),
+            geom           = coalesce(EXCLUDED.geom,           map.daycare.geom),
+            raw            = coalesce(EXCLUDED.raw,            map.daycare.raw),
+            reference_date = coalesce(EXCLUDED.reference_date, map.daycare.reference_date),
+            collected_on   = CURRENT_DATE,
+            updated_at     = now()
+        RETURNING case when xmax = 0 then 'new' else 'upd' end
+    </select>
+
+    <select id="insertLibraryInfo" parameterType="java.util.List" resultType="string">
+        INSERT INTO map.library (
+            library_id, library_nm, library_se, ctprvn_nm, signgu_nm, rdnmadr,
+            close_day, weekday_open, weekday_close,
+            seat_cnt, book_cnt, pblictn_cnt, non_book_cnt,
+            oper_institution, phone_number, homepage_url,
+            lat, lon, geom, raw, reference_date, collected_on, created_at, updated_at
+        )
+        SELECT
+            v.library_id, v.library_nm, v.library_se, v.ctprvn_nm, v.signgu_nm, v.rdnmadr,
+            v.close_day, v.weekday_open, v.weekday_close,
+            v.seat_cnt, v.book_cnt, v.pblictn_cnt, v.non_book_cnt,
+            v.oper_institution, v.phone_number, v.homepage_url,
+            v.lat, v.lon,
+            CASE
+                WHEN v.lat IS NOT NULL AND v.lon IS NOT NULL
+                THEN ST_Transform(ST_SetSRID(ST_MakePoint(v.lon, v.lat), 4326), 3857)
+                ELSE NULL
+            END AS geom,
+            v.raw, v.reference_date, CURRENT_DATE, now(), now()
+        FROM (
+            VALUES
+            <foreach collection="list" item="i" separator=",">
+                (
+                    #{i.libraryId},
+                    #{i.libraryNm},
+                    #{i.librarySe},
+                    #{i.ctprvnNm},
+                    #{i.signguNm},
+                    #{i.rdnmadr},
+                    #{i.closeDay},
+                    #{i.weekdayOpen},
+                    #{i.weekdayClose},
+                    CAST(#{i.seatCnt} AS integer),
+                    CAST(#{i.bookCnt} AS integer),
+                    CAST(#{i.operInstttCnt} AS integer),
+                    CAST(#{i.nonBookCnt} AS integer),
+                    #{i.operInstitution},
+                    #{i.phoneNumber},
+                    #{i.homepageUrl},
+                    CAST(#{i.lat} AS double precision),
+                    CAST(#{i.lon} AS double precision),
+                    CAST(#{i.rawJson} AS jsonb),
+                    CAST(#{i.referenceDate} AS date)
+                )
+            </foreach>
+        ) AS v(
+            library_id, library_nm, library_se, ctprvn_nm, signgu_nm, rdnmadr,
+            close_day, weekday_open, weekday_close,
+            seat_cnt, book_cnt, pblictn_cnt, non_book_cnt,
+            oper_institution, phone_number, homepage_url,
+            lat, lon, raw, reference_date
+        )
+        ON CONFLICT (library_id) DO UPDATE SET
+            library_nm       = coalesce(EXCLUDED.library_nm,       map.library.library_nm),
+            library_se       = coalesce(EXCLUDED.library_se,       map.library.library_se),
+            ctprvn_nm        = coalesce(EXCLUDED.ctprvn_nm,        map.library.ctprvn_nm),
+            signgu_nm        = coalesce(EXCLUDED.signgu_nm,        map.library.signgu_nm),
+            rdnmadr          = coalesce(EXCLUDED.rdnmadr,          map.library.rdnmadr),
+            close_day        = coalesce(EXCLUDED.close_day,        map.library.close_day),
+            weekday_open     = coalesce(EXCLUDED.weekday_open,     map.library.weekday_open),
+            weekday_close    = coalesce(EXCLUDED.weekday_close,    map.library.weekday_close),
+            seat_cnt         = coalesce(EXCLUDED.seat_cnt,         map.library.seat_cnt),
+            book_cnt         = coalesce(EXCLUDED.book_cnt,         map.library.book_cnt),
+            pblictn_cnt      = coalesce(EXCLUDED.pblictn_cnt,      map.library.pblictn_cnt),
+            non_book_cnt     = coalesce(EXCLUDED.non_book_cnt,     map.library.non_book_cnt),
+            oper_institution = coalesce(EXCLUDED.oper_institution, map.library.oper_institution),
+            phone_number     = coalesce(EXCLUDED.phone_number,     map.library.phone_number),
+            homepage_url     = coalesce(EXCLUDED.homepage_url,     map.library.homepage_url),
+            lat              = coalesce(EXCLUDED.lat,              map.library.lat),
+            lon              = coalesce(EXCLUDED.lon,              map.library.lon),
+            geom             = coalesce(EXCLUDED.geom,             map.library.geom),
+            raw              = coalesce(EXCLUDED.raw,              map.library.raw),
+            reference_date   = coalesce(EXCLUDED.reference_date,   map.library.reference_date),
+            collected_on     = CURRENT_DATE,
+            updated_at       = now()
+        RETURNING case when xmax = 0 then 'new' else 'upd' end
+    </select>
+
+    <select id="insertMarketInfo" parameterType="java.util.List" resultType="string">
+        INSERT INTO map.market (
+            market_id, market_nm, market_se, estbl_cycle, rdnmadr, lnmadr,
+            stor_cnt, trtmnt_prdlst, use_gcct, toilet_yn, parking_yn, estbl_year,
+            phone_number, homepage_url, instt_nm,
+            lat, lon, geom, raw, reference_date, collected_on, created_at, updated_at
+        )
+        SELECT
+            v.market_id, v.market_nm, v.market_se, v.estbl_cycle, v.rdnmadr, v.lnmadr,
+            v.stor_cnt, v.trtmnt_prdlst, v.use_gcct, v.toilet_yn, v.parking_yn, v.estbl_year,
+            v.phone_number, v.homepage_url, v.instt_nm,
+            v.lat, v.lon,
+            CASE
+                WHEN v.lat IS NOT NULL AND v.lon IS NOT NULL
+                THEN ST_Transform(ST_SetSRID(ST_MakePoint(v.lon, v.lat), 4326), 3857)
+                ELSE NULL
+            END AS geom,
+            v.raw, v.reference_date, CURRENT_DATE, now(), now()
+        FROM (
+            VALUES
+            <foreach collection="list" item="i" separator=",">
+                (
+                    #{i.marketId},
+                    #{i.marketNm},
+                    #{i.marketSe},
+                    #{i.estblCycle},
+                    #{i.rdnmadr},
+                    #{i.lnmadr},
+                    CAST(#{i.storCnt} AS integer),
+                    #{i.trtmntPrdlst},
+                    #{i.useGcct},
+                    #{i.toiletYn},
+                    #{i.parkingYn},
+                    #{i.estblYear},
+                    #{i.phoneNumber},
+                    #{i.homepageUrl},
+                    #{i.insttNm},
+                    CAST(#{i.lat} AS double precision),
+                    CAST(#{i.lon} AS double precision),
+                    CAST(#{i.rawJson} AS jsonb),
+                    CAST(#{i.referenceDate} AS date)
+                )
+            </foreach>
+        ) AS v(
+            market_id, market_nm, market_se, estbl_cycle, rdnmadr, lnmadr,
+            stor_cnt, trtmnt_prdlst, use_gcct, toilet_yn, parking_yn, estbl_year,
+            phone_number, homepage_url, instt_nm,
+            lat, lon, raw, reference_date
+        )
+        ON CONFLICT (market_id) DO UPDATE SET
+            market_nm      = coalesce(EXCLUDED.market_nm,      map.market.market_nm),
+            market_se      = coalesce(EXCLUDED.market_se,      map.market.market_se),
+            estbl_cycle    = coalesce(EXCLUDED.estbl_cycle,    map.market.estbl_cycle),
+            rdnmadr        = coalesce(EXCLUDED.rdnmadr,        map.market.rdnmadr),
+            lnmadr         = coalesce(EXCLUDED.lnmadr,         map.market.lnmadr),
+            stor_cnt       = coalesce(EXCLUDED.stor_cnt,       map.market.stor_cnt),
+            trtmnt_prdlst  = coalesce(EXCLUDED.trtmnt_prdlst,  map.market.trtmnt_prdlst),
+            use_gcct       = coalesce(EXCLUDED.use_gcct,       map.market.use_gcct),
+            toilet_yn      = coalesce(EXCLUDED.toilet_yn,      map.market.toilet_yn),
+            parking_yn     = coalesce(EXCLUDED.parking_yn,     map.market.parking_yn),
+            estbl_year     = coalesce(EXCLUDED.estbl_year,     map.market.estbl_year),
+            phone_number   = coalesce(EXCLUDED.phone_number,   map.market.phone_number),
+            homepage_url   = coalesce(EXCLUDED.homepage_url,   map.market.homepage_url),
+            instt_nm       = coalesce(EXCLUDED.instt_nm,       map.market.instt_nm),
+            lat            = coalesce(EXCLUDED.lat,            map.market.lat),
+            lon            = coalesce(EXCLUDED.lon,            map.market.lon),
+            geom           = coalesce(EXCLUDED.geom,           map.market.geom),
+            raw            = coalesce(EXCLUDED.raw,            map.market.raw),
+            reference_date = coalesce(EXCLUDED.reference_date, map.market.reference_date),
+            collected_on   = CURRENT_DATE,
+            updated_at     = now()
+        RETURNING case when xmax = 0 then 'new' else 'upd' end
+    </select>
+
     <insert id="insertFcltInfo" parameterType="java.util.List">
         INSERT INTO map.facility_info (
         fclt_sn,

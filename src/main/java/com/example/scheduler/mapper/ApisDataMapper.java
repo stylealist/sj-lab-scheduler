@@ -118,6 +118,18 @@ public interface ApisDataMapper {
      * 바뀌면 갱신하고, 행마다 <b>'new' / 'upd'</b> 를 돌려줘 "오늘 몇 곳이 늘었나" 를 센다.
      */
     List<String> insertParkInfo(@Param("list") List<ParkInfoDto> list);
+
+    /**
+     * 어린이집 · 도서관 · 전통시장 적재. 학교·공원과 <b>같은 틀</b>이다 —
+     * <b>ON CONFLICT DO UPDATE</b> + 행마다 <b>'new' / 'upd'</b>.
+     *
+     * <p>세 표 모두 기본키가 <b>"이름@좌표"</b> 다(원천이 고유번호를 주지 않는다).
+     */
+    List<String> insertDaycareInfo(@Param("list") List<DaycareInfoDto> list);
+
+    List<String> insertLibraryInfo(@Param("list") List<LibraryInfoDto> list);
+
+    List<String> insertMarketInfo(@Param("list") List<MarketInfoDto> list);
     void insertFcltInfoGeoJson();
     void createFcltInfoView();
 }

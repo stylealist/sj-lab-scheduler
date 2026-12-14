@@ -22,4 +22,13 @@ public interface ApisDataService {
     /** 도시공원 적재 — 부동산 지도의 숲세권 레이어와 단지 "주변 환경" 이 읽는다. */
     int insertParkInfo(List<Map<String,Object>> item) throws Exception;
 
+    /** 어린이집 적재 — 부동산 지도의 보육 레이어와 단지 "주변 환경" 이 읽는다. */
+    int insertDaycareInfo(List<Map<String,Object>> item) throws Exception;
+
+    /** 도서관 적재 — 부동산 지도의 교육 묶음이 읽는다. */
+    int insertLibraryInfo(List<Map<String,Object>> item) throws Exception;
+
+    /** 전통시장 적재 — 부동산 지도의 생활·편의 묶음이 읽는다. */
+    int insertMarketInfo(List<Map<String,Object>> item) throws Exception;
+
 }
