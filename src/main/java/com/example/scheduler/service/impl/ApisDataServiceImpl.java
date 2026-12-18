@@ -235,6 +235,46 @@ public class ApisDataServiceImpl implements ApisDataService {
     }
 
     @Override
+    public int insertOffiTrades(List<Map<String, Object>> item) throws Exception {
+        if (item == null || item.isEmpty()) return 0;
+
+        List<OffiTradesInfoDto> allDataToInsert = mapToOffiTradesDtos(item);
+        if (allDataToInsert.isEmpty()) {
+            return 0;
+        }
+
+        final int batchSize = 500;
+        int inserted = 0;
+        for (int i = 0; i < allDataToInsert.size(); i += batchSize) {
+            List<OffiTradesInfoDto> chunk = allDataToInsert.subList(i, Math.min(i + batchSize, allDataToInsert.size()));
+            List<String> insertedCodes = mapper.insertOffiTrades(chunk);
+            inserted += (insertedCodes != null ? insertedCodes.size() : 0);
+        }
+        log.info("오피스텔 매매 적재: 입력 {}건 → 신규 {}건", allDataToInsert.size(), inserted);
+        return inserted;
+    }
+
+    @Override
+    public int insertOffiRents(List<Map<String, Object>> item) throws Exception {
+        if (item == null || item.isEmpty()) return 0;
+
+        List<OffiRentsInfoDto> allDataToInsert = mapToOffiRentsDtos(item);
+        if (allDataToInsert.isEmpty()) {
+            return 0;
+        }
+
+        final int batchSize = 500;
+        int inserted = 0;
+        for (int i = 0; i < allDataToInsert.size(); i += batchSize) {
+            List<OffiRentsInfoDto> chunk = allDataToInsert.subList(i, Math.min(i + batchSize, allDataToInsert.size()));
+            List<String> insertedCodes = mapper.insertOffiRents(chunk);
+            inserted += (insertedCodes != null ? insertedCodes.size() : 0);
+        }
+        log.info("오피스텔 전월세 적재: 입력 {}건 → 신규 {}건", allDataToInsert.size(), inserted);
+        return inserted;
+    }
+
+    @Override
     public int insertFcltInfo(List<Map<String, Object>> item) throws Exception {
         if (item == null || item.isEmpty()) return 0;
 
@@ -660,6 +700,76 @@ public class ApisDataServiceImpl implements ApisDataService {
 
             return dto;
         }).collect(Collectors.toList());
+    }
+
+    private List<OffiTradesInfoDto> mapToOffiTradesDtos(List<Map<String, Object>> list) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+
+        List<OffiTradesInfoDto> dtos = new ArrayList<>(list.size());
+        for (Map<String, Object> m : list) {
+            String offiNm = s(first(m, "offiNm", "offi_nm"));
+            if (isBlank(offiNm)) continue;
+
+            OffiTradesInfoDto dto = OffiTradesInfoDto.builder()
+                    .sggCd(s(first(m, "sggCd", "sgg_cd")))
+                    .sggNm(s(first(m, "sggNm", "sgg_nm")))
+                    .umdNm(s(first(m, "umdNm", "umd_nm")))
+                    .jibun(s(first(m, "jibun")))
+                    .offiNm(offiNm)
+                    .buildYear(toInt(first(m, "buildYear", "build_year")))
+                    .excluUseAr(decimal(first(m, "excluUseAr", "exclu_use_ar")))
+                    .floor(toInt(first(m, "floor")))
+                    .dealYear(toInt(first(m, "dealYear", "deal_year")))
+                    .dealMonth(toInt(first(m, "dealMonth", "deal_month")))
+                    .dealDay(toInt(first(m, "dealDay", "deal_day")))
+                    // 천 단위 쉼표("20,794")가 포함되므로 반드시 toLong 사용
+                    .dealAmount(toLong(first(m, "dealAmount", "deal_amount")))
+                    .dealingGbn(s(first(m, "dealingGbn", "dealing_gbn")))
+                    .cdealType(s(first(m, "cdealType", "cdeal_type")))
+                    .cdealDay(s(first(m, "cdealDay", "cdeal_day")))
+                    .estateAgentSggNm(s(first(m, "estateAgentSggNm", "estate_agent_sgg_nm")))
+                    .slerGbn(s(first(m, "slerGbn", "sler_gbn")))
+                    .buyerGbn(s(first(m, "buyerGbn", "buyer_gbn")))
+                    .createdAt(String.valueOf(LocalDateTime.now()))
+                    .build();
+            dtos.add(dto);
+        }
+        return dtos;
+    }
+
+    private List<OffiRentsInfoDto> mapToOffiRentsDtos(List<Map<String, Object>> list) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+
+        List<OffiRentsInfoDto> dtos = new ArrayList<>(list.size());
+        for (Map<String, Object> m : list) {
+            String offiNm = s(first(m, "offiNm", "offi_nm"));
+            if (isBlank(offiNm)) continue;
+
+            OffiRentsInfoDto dto = OffiRentsInfoDto.builder()
+                    .sggCd(s(first(m, "sggCd", "sgg_cd")))
+                    .sggNm(s(first(m, "sggNm", "sgg_nm")))
+                    .umdNm(s(first(m, "umdNm", "umd_nm")))
+                    .jibun(s(first(m, "jibun")))
+                    .offiNm(offiNm)
+                    .buildYear(toInt(first(m, "buildYear", "build_year")))
+                    .excluUseAr(decimal(first(m, "excluUseAr", "exclu_use_ar")))
+                    .floor(toInt(first(m, "floor")))
+                    .dealYear(toInt(first(m, "dealYear", "deal_year")))
+                    .dealMonth(toInt(first(m, "dealMonth", "deal_month")))
+                    .dealDay(toInt(first(m, "dealDay", "deal_day")))
+                    // 천 단위 쉼표("19,250")가 포함되므로 반드시 toLong 사용
+                    .deposit(toLong(first(m, "deposit")))
+                    .monthlyRent(toLong(first(m, "monthlyRent", "monthly_rent")))
+                    .contractTerm(s(first(m, "contractTerm", "contract_term")))
+                    .contractType(s(first(m, "contractType", "contract_type")))
+                    .useRRRight(s(first(m, "useRRRight", "use_rr_right")))
+                    .preDeposit(toLong(first(m, "preDeposit", "pre_deposit")))
+                    .preMonthlyRent(toLong(first(m, "preMonthlyRent", "pre_monthly_rent")))
+                    .createdAt(String.valueOf(LocalDateTime.now()))
+                    .build();
+            dtos.add(dto);
+        }
+        return dtos;
     }
     /**
      * Map<String, Object> 리스트를 FcltInfoDto 리스트로 변환

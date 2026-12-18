@@ -58,8 +58,10 @@
 | **병원** | 공공데이터포털 | 매일 01:40 | `map.apis_hospital_info` | `map.v_hospital_info_geojson` |
 | **관공서** | 생활안전지도 | 매일 02:00 | `map.safemap_gov_info` | `map.v_gov_info_geojson` |
 | **CCTV** | 국가교통정보센터 | 매일 06:00 **+ 기동 시 1회** | `map.its_cctv_info` | `map.v_cctv_info_geojson` |
-| **아파트 매매** | 공공데이터포털 | 매일 06:00 | `ai.apartment_sale_trade` | 실거래 분석 통계 테이블 |
-| **아파트 전월세**| 공공데이터포털 | 매일 07:00 | `ai.apartment_rent_trade` | 전월세 동향 통계 테이블 |
+| **아파트 매매** | 공공데이터포털 | 매일 06:00 | `estate.apt_trade` | `estate.v_apt_trade_monthly` |
+| **오피스텔 매매** | 공공데이터포털 | 매일 06:30 | `estate.offi_trade` | `estate.v_offi_trade_monthly` |
+| **아파트 전월세**| 공공데이터포털 | 매일 07:00 | `estate.apt_rent` | `estate.v_apt_rent_monthly` |
+| **오피스텔 전월세** | 공공데이터포털 | 매일 07:30 | `estate.offi_rent` | `estate.v_offi_rent_monthly` |
 | **학교(초·중·고)** | 공공데이터포털(표준데이터) | 매일 03:40 | `map.school` | 없음 — 부동산 지도가 표를 직접 읽음 |
 | **도시공원** | 공공데이터포털(표준데이터) | 매일 04:40 | `map.park` | 없음 — 부동산 지도가 표를 직접 읽음 |
 

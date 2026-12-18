@@ -941,6 +941,180 @@ public class ApisDataSchedulerController {
     }
 
     /**
+     * 공공데이터포털 국토교통부_오피스텔 매매 실거래가 수집 (매일 06:30).
+     * 이번 달 + 지난 달을 재조회한다(유니크 인덱스 + ON CONFLICT DO NOTHING 으로 중복 방지).
+     */
+    @Scheduled(cron = "0 30 06 * * *")
+    public void offiTrades() {
+        collectOffiDeals(
+                "오피스텔 매매",
+                "https://apis.data.go.kr/1613000/RTMSDataSvcOffiTrade/getRTMSDataSvcOffiTrade",
+                defaultMonths(),
+                apisDataService::insertOffiTrades);
+    }
+
+    /**
+     * 오피스텔 매매 수동·백필 수집.
+     *
+     * <pre>
+     * GET /scheduler/apis/housing/offiTrades?from=202601&amp;to=202612
+     * </pre>
+     */
+    @RequestMapping("/apis/housing/offiTrades")
+    public Map<String, Object> offiTradesBackfill(
+            @RequestParam(value = "from", required = false) String from,
+            @RequestParam(value = "to", required = false) String to) {
+        List<String> months = monthRange(from, to);
+        log.info("[오피스텔 매매 백필] 대상 {}개월: {}", months.size(), months);
+        com.example.scheduler.util.DataConverter.resetSkippedCount();
+        int inserted = collectOffiDeals(
+                "오피스텔 매매",
+                "https://apis.data.go.kr/1613000/RTMSDataSvcOffiTrade/getRTMSDataSvcOffiTrade",
+                months,
+                apisDataService::insertOffiTrades);
+        int skipped = com.example.scheduler.util.DataConverter.skippedCount();
+        log.info("[오피스텔 매매 백필] 완료 — 새로 적재 {}건 (건너뜀 {}건)", inserted, skipped);
+        return Map.of("dataset", "offiTrades", "months", months,
+                "monthCount", months.size(), "inserted", inserted, "skipped", skipped);
+    }
+
+    /**
+     * 공공데이터포털 국토교통부_오피스텔 전월세 수집 (매일 07:30).
+     */
+    @Scheduled(cron = "0 30 07 * * *")
+    public void offiRents() {
+        collectOffiDeals(
+                "오피스텔 전월세",
+                "https://apis.data.go.kr/1613000/RTMSDataSvcOffiRent/getRTMSDataSvcOffiRent",
+                defaultMonths(),
+                apisDataService::insertOffiRents);
+    }
+
+    /**
+     * 오피스텔 전월세 수동·백필 수집.
+     *
+     * <pre>
+     * GET /scheduler/apis/housing/offiRents?from=202601&amp;to=202612
+     * </pre>
+     */
+    @RequestMapping("/apis/housing/offiRents")
+    public Map<String, Object> offiRentsBackfill(
+            @RequestParam(value = "from", required = false) String from,
+            @RequestParam(value = "to", required = false) String to) {
+        List<String> months = monthRange(from, to);
+        log.info("[오피스텔 전월세 백필] 대상 {}개월: {}", months.size(), months);
+        com.example.scheduler.util.DataConverter.resetSkippedCount();
+        int inserted = collectOffiDeals(
+                "오피스텔 전월세",
+                "https://apis.data.go.kr/1613000/RTMSDataSvcOffiRent/getRTMSDataSvcOffiRent",
+                months,
+                apisDataService::insertOffiRents);
+        int skipped = com.example.scheduler.util.DataConverter.skippedCount();
+        log.info("[오피스텔 전월세 백필] 완료 — 새로 적재 {}건 (건너뜀 {}건)", inserted, skipped);
+        return Map.of("dataset", "offiRents", "months", months,
+                "monthCount", months.size(), "inserted", inserted, "skipped", skipped);
+    }
+
+    @FunctionalInterface
+    private interface DealBatchInserter {
+        int insert(List<Map<String, Object>> items) throws Exception;
+    }
+
+    @SuppressWarnings("unchecked")
+    private int collectOffiDeals(
+            String label, String base, List<String> targetMonths, DealBatchInserter inserter) {
+        int insertedTotal = 0;
+        final int requestPerPage = 10000;
+
+        selectServiceKeyFor(base);
+
+        try {
+            List<SggInfoDto> sggList = commonService.selectSggList();
+
+            for (SggInfoDto sggData : sggList) {
+                String lawdCd = sggData.getSggCd();
+                List<Map<String, Object>> sggTotalData = new ArrayList<>();
+
+                for (String dealYmd : targetMonths) {
+                    StringBuilder first = new StringBuilder(base)
+                            .append("?serviceKey=").append(serviceKeyParam())
+                            .append("&LAWD_CD=").append(lawdCd)
+                            .append("&DEAL_YMD=").append(dealYmd)
+                            .append("&pageNo=1")
+                            .append("&numOfRows=").append(requestPerPage);
+
+                    Map<String, Object> page1Response = xmlToList(first);
+                    if (page1Response == null || page1Response.isEmpty()) {
+                        continue;
+                    }
+
+                    Map<String, Object> body = (Map<String, Object>) page1Response.get("body");
+                    if (body == null) continue;
+
+                    int totalCount = toInt(body.get("totalCount"));
+                    int numOfRows = toInt(body.get("numOfRows"));
+
+                    Map<String, Object> items = (Map<String, Object>) body.get("items");
+                    List<Map<String, Object>> data1 = extractItemList(items);
+                    sggTotalData.addAll(data1);
+
+                    int respPerPage = numOfRows > 0 ? numOfRows : data1.size();
+                    if (respPerPage <= 0) respPerPage = requestPerPage;
+                    int totalPages = (int) Math.ceil((double) totalCount / respPerPage);
+
+                    log.info("[{}] {}({}) - {} 수집: 총 {}건 (페이지 {})",
+                            label, sggData.getSggNm(), lawdCd, dealYmd, totalCount, totalPages);
+
+                    for (int currentPageNo = 2; currentPageNo <= totalPages; currentPageNo++) {
+                        StringBuilder urlBuilder = new StringBuilder(base)
+                                .append("?serviceKey=").append(serviceKeyParam())
+                                .append("&LAWD_CD=").append(lawdCd)
+                                .append("&DEAL_YMD=").append(dealYmd)
+                                .append("&pageNo=").append(currentPageNo)
+                                .append("&numOfRows=").append(requestPerPage);
+
+                        Map<String, Object> pageNResponse = xmlToList(urlBuilder);
+                        if (pageNResponse == null) break;
+                        Map<String, Object> pageBody = (Map<String, Object>) pageNResponse.get("body");
+                        if (pageBody == null) break;
+                        Map<String, Object> pageItems = (Map<String, Object>) pageBody.get("items");
+                        if (pageItems == null) break;
+
+                        sggTotalData.addAll(extractItemList(pageItems));
+                        pauseBetweenCalls();
+                    }
+                }
+
+                if (!sggTotalData.isEmpty()) {
+                    insertedTotal += inserter.insert(sggTotalData);
+                    sggTotalData.clear();
+                }
+
+                pauseBetweenCalls();
+            }
+        } catch (Exception e) {
+            log.error("{} 정보 수집 실패", label, e);
+            throw new RuntimeException(label + " API 데이터 수집 중 오류 발생", e);
+        } finally {
+            activeServiceKey.remove();
+        }
+        return insertedTotal;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> extractItemList(Map<String, Object> items) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        if (items == null) return list;
+        Object itemData = items.get("item");
+        if (itemData instanceof List) {
+            list.addAll((List<Map<String, Object>>) itemData);
+        } else if (itemData instanceof Map) {
+            list.add((Map<String, Object>) itemData);
+        }
+        return list;
+    }
+
+    /**
      * 공공데이터포털에서 <b>전국 초·중·고 학교 위치</b>를 받아 `map.school` 에 저장한다.
      *
      * <p>부동산 지도의 <b>학군</b> 레이어가 읽는다. 원천이 위도·경도를 함께 주므로

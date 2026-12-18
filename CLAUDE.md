@@ -126,7 +126,9 @@ Spring Boot 3.3.2 기반 REST + 스케줄러 서비스. 공공데이터포털, �
 | 관공서 | `SafemapSchedulerController.governmentOffice` | 매일 02:00 | |
 | CCTV | `ItsDataSchedulerController.cctvInfo` | 매일 06:00 | **서버 기동 시에도 1회 자동 실행**(`config/CctvStartupRunner`, `ApplicationReadyEvent`) — CCTV 스트리밍 URL이 주기적으로 갱신돼야 재생되므로, 다음 06:00까지 기다리지 않게 함 |
 | 아파트 매매 | `ApisDataSchedulerController.aptTrades` | 매일 06:00 | 이번 달+저번 달 재조회. 백필은 `/apis/housing/aptTrades?from=202601&to=202603` |
+| 오피스텔 매매 | `ApisDataSchedulerController.offiTrades` | **매일 06:30** | 이번 달+저번 달 재조회. `estate.offi_trade`. 백필은 `/apis/housing/offiTrades?from=&to=` (2026-12-18 추가) |
 | 아파트 전월세 | `ApisDataSchedulerController.aptRents` | 매일 07:00 | 이번 달+저번 달 재조회. 백필은 `/apis/housing/aptRents?from=&to=` |
+| 오피스텔 전월세 | `ApisDataSchedulerController.offiRents` | **매일 07:30** | 이번 달+저번 달 재조회. `estate.offi_rent`. 백필은 `/apis/housing/offiRents?from=&to=` (2026-12-18 추가) |
 | 공공기관 시설정보 | `ApisDataSchedulerController.fcltList` | 수동(`/apis/fclt/list`), cron 주석 처리됨 | 08:00 예정이었으나 현재 비활성 |
 | 도시공원 | `ApisDataSchedulerController.parkList` | **매일 04:40** | 부동산 지도의 숲세권 레이어와 단지 "주변 환경" 이 읽는다(`map.park`). 학교와 같은 틀이고 한 시간 떨어뜨렸다 |
 | 어린이집 | `ApisDataSchedulerController.daycareList` | **매일 03:10** | 부동산 지도의 보육 레이어와 단지 "주변 환경" 이 읽는다(`map.daycare`). 학교·공원과 같은 틀이고 **정원·현원**이 함께 온다 |

@@ -14,6 +14,8 @@ public interface ApisDataService {
     int insertHospital(List<Map<String,Object>> item) throws Exception;
     int insertAptTrades(List<Map<String,Object>> item) throws Exception;
     int insertAptRents(List<Map<String,Object>> item) throws Exception;
+    int insertOffiTrades(List<Map<String,Object>> item) throws Exception;
+    int insertOffiRents(List<Map<String,Object>> item) throws Exception;
     int insertFcltInfo(List<Map<String,Object>> item) throws Exception;
 
     /** 학교(초·중·고) 적재 — 부동산 지도의 학군 레이어가 읽는다. */
