@@ -104,6 +104,33 @@ public interface ApisDataMapper {
     /** 진행 상황(전체·성공·대기·실패·건너뜀·좌표 보유). */
     Map<String, Object> selectComplexGeocodeStats(@Param("sggCd") String sggCd);
 
+    // ── 오피스텔 단지 마스터(estate.offi_complex) — 지도용 좌표·필지 테두리 ──
+    int syncOffiComplexFromTrade(@Param("sggCd") String sggCd);
+    int syncOffiComplexFromRent(@Param("sggCd") String sggCd);
+    List<Map<String, Object>> selectPendingOffiComplexes(
+            @Param("limit") int limit, @Param("sggCd") String sggCd, @Param("maxTries") int maxTries);
+    int updateOffiComplexCoord(
+            @Param("offiSeq") String offiSeq,
+            @Param("x") double x,
+            @Param("y") double y,
+            @Param("srid") int srid,
+            @Param("pnu") String pnu,
+            @Param("roadAddr") String roadAddr,
+            @Param("source") String source,
+            @Param("accuracy") String accuracy);
+    int markOffiComplexGeocodeFailed(
+            @Param("offiSeq") String offiSeq, @Param("status") String status, @Param("error") String error);
+    List<Map<String, Object>> selectOffiComplexesForBoundary(
+            @Param("limit") int limit, @Param("sggCd") String sggCd);
+    int updateOffiComplexBoundary(
+            @Param("offiSeq") String offiSeq,
+            @Param("pnu") String pnu,
+            @Param("parcelGeoJson") String parcelGeoJson,
+            @Param("source") String source);
+    int markOffiComplexBoundarySource(@Param("offiSeq") String offiSeq, @Param("source") String source);
+    long selectOffiComplexBoundaryCount(@Param("sggCd") String sggCd);
+    Map<String, Object> selectOffiComplexGeocodeStats(@Param("sggCd") String sggCd);
+
     int insertFcltInfo(@Param("list") List<FcltInfoDto> list);
 
     /**

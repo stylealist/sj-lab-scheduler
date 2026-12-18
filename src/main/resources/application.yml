@@ -50,6 +50,8 @@ apikey:  # 외부 연동 API 키 모음
   vworld: ${VWORLD_API_KEY:}
   # 브이월드 데이터 API 는 "사용 도메인"을 함께 보내야 한다 — 키를 발급할 때 적은 주소와 같아야 한다.
   vworld-domain: ${VWORLD_DOMAIN:http://localhost:4200}
+  # 카카오 로컬 API REST 키(오피스텔 지오코딩 보조 경로 — VWorld 누락·지번 빈 행 폴백). 환경변수로만 주입.
+  kakao: ${KAKAO_REST_API_KEY:}
 
 estate:
   geocode:

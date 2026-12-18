@@ -104,4 +104,47 @@ public class EstateGeocodeController {
                 "configured", geocodeService.isConfigured(),
                 "stats", geocodeService.stats(sggCd)));
     }
+
+    // ── 오피스텔 단지 마스터(estate.offi_complex) ────────────────────────────
+
+    /** 오피스텔 거래 표 → estate.offi_complex 동기화(기존 좌표 유지). */
+    @GetMapping("/estate/offi/complex/sync")
+    public ResponseEntity<Map<String, Object>> syncOffi(
+            @RequestParam(required = false) String sggCd) {
+        log.info(">> 오피스텔 단지 마스터 동기화 시작 (sggCd={})", sggCd == null ? "전체" : sggCd);
+        Map<String, Object> stats = geocodeService.syncOffiComplexes(sggCd);
+        log.info(">> 오피스텔 단지 마스터 동기화 완료: {}", stats);
+        return ResponseEntity.ok(stats);
+    }
+
+    /** 오피스텔 단지 좌표 채우기(VWorld → Kakao 폴백). */
+    @GetMapping("/estate/offi/complex/geocode")
+    public ResponseEntity<Map<String, Object>> geocodeOffi(
+            @RequestParam(defaultValue = "200") int limit,
+            @RequestParam(required = false) String sggCd) {
+        int size = Math.max(1, Math.min(limit, 1000));
+        Map<String, Object> result = geocodeService.geocodeOffiBatch(size, sggCd);
+        log.info(">> 오피스텔 단지 좌표 채우기: {}", result);
+        return ResponseEntity.ok(result);
+    }
+
+    /** 오피스텔 필지 테두리 채우기(VWorld 연속지적도). */
+    @GetMapping("/estate/offi/complex/boundary")
+    public ResponseEntity<Map<String, Object>> boundaryOffi(
+            @RequestParam(defaultValue = "100") int limit,
+            @RequestParam(required = false) String sggCd) {
+        int size = Math.max(1, Math.min(limit, 1000));
+        Map<String, Object> result = geocodeService.boundaryOffiBatch(size, sggCd);
+        log.info(">> 오피스텔 단지 테두리 채우기: {}", result);
+        return ResponseEntity.ok(result);
+    }
+
+    /** 오피스텔 단지 좌표 진행 상황. */
+    @GetMapping("/estate/offi/complex/stats")
+    public ResponseEntity<Map<String, Object>> statsOffi(
+            @RequestParam(required = false) String sggCd) {
+        return ResponseEntity.ok(Map.of(
+                "configured", geocodeService.isOffiConfigured(),
+                "stats", geocodeService.offiStats(sggCd)));
+    }
 }

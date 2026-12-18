@@ -910,6 +910,186 @@
         </if>
     </select>
 
+    <!--
+      ══════════════════ 오피스텔 단지 마스터(estate.offi_complex) ══════════════════
+      오피스텔 실거래 API 에는 apt_seq · 도로명코드가 없어 (sgg_cd, umd_nm, jibun, offi_nm)
+      조합으로 결정적 20자리 키(offi_seq = sgg_cd || '-O' || left(md5(...), 13))를 만든다.
+      표 정의는 sj-lab/db/estate/estate_offi_complex.sql (DDL 은 담당자 실행).
+    -->
+    <insert id="syncOffiComplexFromTrade">
+        INSERT INTO estate.offi_complex (
+            offi_seq, sgg_cd, sgg_nm, umd_nm, jibun, offi_nm, build_year, trade_count
+        )
+        SELECT s.offi_seq, s.sgg_cd, s.sgg_nm, s.umd_nm, s.jibun, s.offi_nm, s.build_year, s.trade_count
+        FROM (
+            SELECT DISTINCT ON (t.sgg_cd, coalesce(t.umd_nm, ''), coalesce(t.jibun, ''), coalesce(t.offi_nm, ''))
+                   t.sgg_cd || '-O' || left(md5(
+                       t.sgg_cd || '|' || coalesce(t.umd_nm, '') || '|' || coalesce(t.jibun, '') || '|' || coalesce(t.offi_nm, '')
+                   ), 13) AS offi_seq,
+                   t.sgg_cd,
+                   t.sgg_nm,
+                   t.umd_nm,
+                   t.jibun,
+                   t.offi_nm,
+                   t.build_year,
+                   count(*) OVER (PARTITION BY t.sgg_cd, coalesce(t.umd_nm, ''), coalesce(t.jibun, ''), coalesce(t.offi_nm, '')) AS trade_count
+            FROM estate.offi_trade t
+            WHERE t.sgg_cd IS NOT NULL AND length(t.sgg_cd) = 5
+              AND t.offi_nm IS NOT NULL
+            <if test="sggCd != null and sggCd != ''">
+              AND t.sgg_cd = #{sggCd}
+            </if>
+            ORDER BY t.sgg_cd, coalesce(t.umd_nm, ''), coalesce(t.jibun, ''), coalesce(t.offi_nm, ''),
+                     t.deal_year DESC, t.deal_month DESC, t.deal_day DESC
+        ) s
+        ON CONFLICT (offi_seq) DO UPDATE SET
+            sgg_nm      = COALESCE(EXCLUDED.sgg_nm, estate.offi_complex.sgg_nm),
+            build_year  = COALESCE(EXCLUDED.build_year, estate.offi_complex.build_year),
+            trade_count = EXCLUDED.trade_count,
+            update_at   = now()
+    </insert>
+
+    <insert id="syncOffiComplexFromRent">
+        INSERT INTO estate.offi_complex (
+            offi_seq, sgg_cd, sgg_nm, umd_nm, jibun, offi_nm, build_year, rent_count
+        )
+        SELECT s.offi_seq, s.sgg_cd, s.sgg_nm, s.umd_nm, s.jibun, s.offi_nm, s.build_year, s.rent_count
+        FROM (
+            SELECT DISTINCT ON (r.sgg_cd, coalesce(r.umd_nm, ''), coalesce(r.jibun, ''), coalesce(r.offi_nm, ''))
+                   r.sgg_cd || '-O' || left(md5(
+                       r.sgg_cd || '|' || coalesce(r.umd_nm, '') || '|' || coalesce(r.jibun, '') || '|' || coalesce(r.offi_nm, '')
+                   ), 13) AS offi_seq,
+                   r.sgg_cd,
+                   r.sgg_nm,
+                   r.umd_nm,
+                   r.jibun,
+                   r.offi_nm,
+                   r.build_year,
+                   count(*) OVER (PARTITION BY r.sgg_cd, coalesce(r.umd_nm, ''), coalesce(r.jibun, ''), coalesce(r.offi_nm, '')) AS rent_count
+            FROM estate.offi_rent r
+            WHERE r.sgg_cd IS NOT NULL AND length(r.sgg_cd) = 5
+              AND r.offi_nm IS NOT NULL
+            <if test="sggCd != null and sggCd != ''">
+              AND r.sgg_cd = #{sggCd}
+            </if>
+            ORDER BY r.sgg_cd, coalesce(r.umd_nm, ''), coalesce(r.jibun, ''), coalesce(r.offi_nm, ''),
+                     r.deal_year DESC, r.deal_month DESC, r.deal_day DESC
+        ) s
+        ON CONFLICT (offi_seq) DO UPDATE SET
+            sgg_nm     = COALESCE(estate.offi_complex.sgg_nm, EXCLUDED.sgg_nm),
+            build_year = COALESCE(estate.offi_complex.build_year, EXCLUDED.build_year),
+            rent_count = EXCLUDED.rent_count,
+            update_at  = now()
+    </insert>
+
+    <select id="selectPendingOffiComplexes" resultType="map">
+        SELECT c.offi_seq, c.sgg_cd, c.umd_nm, c.jibun, c.offi_nm, c.geocode_tried,
+               d.sido_nm,
+               COALESCE(g.sgg_nm, c.sgg_nm) AS sgg_nm
+        FROM estate.offi_complex c
+        LEFT JOIN public.g_sgg g  ON g.sgg_cd  = c.sgg_cd
+        LEFT JOIN public.g_sido d ON d.sido_cd = left(c.sgg_cd, 2)
+        WHERE c.geocode_status IN ('PENDING', 'FAILED')
+          AND c.geocode_tried &lt; #{maxTries}
+        <if test="sggCd != null and sggCd != ''">
+          AND c.sgg_cd = #{sggCd}
+        </if>
+        ORDER BY (c.trade_count + c.rent_count) DESC
+        LIMIT #{limit}
+    </select>
+
+    <update id="updateOffiComplexCoord">
+        UPDATE estate.offi_complex
+           SET lon              = ST_X(ST_Transform(ST_SetSRID(ST_MakePoint(#{x}, #{y}), #{srid}), 4326)),
+               lat              = ST_Y(ST_Transform(ST_SetSRID(ST_MakePoint(#{x}, #{y}), #{srid}), 4326)),
+               geom             = ST_Transform(ST_SetSRID(ST_MakePoint(#{x}, #{y}), #{srid}), 3857),
+               pnu              = COALESCE(#{pnu}, pnu),
+               road_addr        = COALESCE(#{roadAddr}, road_addr),
+               geocode_status   = 'OK',
+               geocode_source   = #{source},
+               geocode_accuracy = #{accuracy},
+               geocode_tried    = geocode_tried + 1,
+               geocode_error    = NULL,
+               geocoded_at      = now(),
+               update_at        = now()
+         WHERE offi_seq = #{offiSeq}
+    </update>
+
+    <update id="markOffiComplexGeocodeFailed">
+        UPDATE estate.offi_complex
+           SET geocode_status = #{status},
+               geocode_tried  = geocode_tried + 1,
+               geocode_error  = left(#{error}, 200),
+               update_at      = now()
+         WHERE offi_seq = #{offiSeq}
+    </update>
+
+    <select id="selectOffiComplexesForBoundary" resultType="map">
+        SELECT c.offi_seq, c.sgg_cd, c.umd_nm, c.jibun, c.offi_nm, c.pnu,
+               d.sido_nm,
+               COALESCE(g.sgg_nm, c.sgg_nm) AS sgg_nm
+        FROM estate.offi_complex c
+        LEFT JOIN public.g_sgg g  ON g.sgg_cd  = c.sgg_cd
+        LEFT JOIN public.g_sido d ON d.sido_cd = left(c.sgg_cd, 2)
+        WHERE c.boundary IS NULL
+          AND c.boundary_source IS NULL
+          AND c.geom IS NOT NULL
+        <if test="sggCd != null and sggCd != ''">
+          AND c.sgg_cd = #{sggCd}
+        </if>
+        ORDER BY (c.trade_count + c.rent_count) DESC
+        LIMIT #{limit}
+    </select>
+
+    <update id="updateOffiComplexBoundary">
+        <![CDATA[
+        WITH src AS (
+            SELECT ST_CollectionExtract(
+                       ST_MakeValid(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(#{parcelGeoJson}), 4326), 3857)),
+                       3
+                   ) AS g
+        )
+        UPDATE estate.offi_complex c
+           SET pnu             = COALESCE(#{pnu}, c.pnu),
+               boundary        = ST_Multi(s.g),
+               boundary_source = #{source},
+               boundary_at     = now(),
+               update_at       = now()
+          FROM src s
+         WHERE c.offi_seq = #{offiSeq}
+           AND NOT ST_IsEmpty(s.g)
+        ]]>
+    </update>
+
+    <update id="markOffiComplexBoundarySource">
+        UPDATE estate.offi_complex
+           SET boundary_source = #{source},
+               update_at       = now()
+         WHERE offi_seq = #{offiSeq}
+    </update>
+
+    <select id="selectOffiComplexBoundaryCount" resultType="long">
+        SELECT count(*) FILTER (WHERE boundary IS NOT NULL)
+        FROM estate.offi_complex
+        <if test="sggCd != null and sggCd != ''">
+            WHERE sgg_cd = #{sggCd}
+        </if>
+    </select>
+
+    <select id="selectOffiComplexGeocodeStats" resultType="map">
+        SELECT count(*)                                                        AS total,
+               count(*) FILTER (WHERE geocode_status = 'OK')                    AS ok,
+               count(*) FILTER (WHERE geocode_status = 'PENDING')               AS pending,
+               count(*) FILTER (WHERE geocode_status = 'FAILED')                AS failed,
+               count(*) FILTER (WHERE geocode_status = 'SKIPPED')               AS skipped,
+               count(*) FILTER (WHERE geom IS NOT NULL)                         AS with_geom,
+               count(*) FILTER (WHERE pnu IS NOT NULL)                          AS with_pnu
+        FROM estate.offi_complex
+        <if test="sggCd != null and sggCd != ''">
+            WHERE sgg_cd = #{sggCd}
+        </if>
+    </select>
+
     <select id="insertAptTrades" parameterType="java.util.List" resultType="string">
         INSERT INTO estate.apt_trade (
         sgg_cd, umd_cd, land_cd, bonbun, bubun, jibun,

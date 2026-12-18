@@ -1,6 +1,8 @@
 package com.example.scheduler.service;
 
 import com.example.scheduler.mapper.ApisDataMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
@@ -62,6 +64,10 @@ public class EstateGeocodeService {
 
     private static final String JUSO_URL = "https://business.juso.go.kr/addrlink/addrCoordApi.do";
     private static final String VWORLD_URL = "https://api.vworld.kr/req/address";
+    private static final String KAKAO_ADDR_URL = "https://dapi.kakao.com/v2/local/search/address.json";
+    private static final String KAKAO_KW_URL = "https://dapi.kakao.com/v2/local/search/keyword.json";
+    private static final int MAX_OFFI_TRIES = 3;
+    private static final ObjectMapper JSON = new ObjectMapper();
     /** 브이월드 데이터 API(건물·연속지적도). 단지 테두리의 원천이다. */
     private static final String VWORLD_DATA_URL = "https://api.vworld.kr/req/data";
     /** 건물 레이어. 아파트 동 하나하나가 폴리곤으로 들어 있다. */
@@ -135,6 +141,10 @@ public class EstateGeocodeService {
     @Value("${apikey.vworld-domain:http://localhost:4200}")
     private String vworldDomain;
 
+    /** 카카오 로컬 API REST 키(오피스텔 지오코딩 보조 경로 — VWorld 누락·지번 빈 행 폴백). */
+    @Value("${apikey.kakao:}")
+    private String kakaoKey;
+
     /** 한 건 받고 쉬는 시간. 공공 API 가 몰아치는 호출을 싫어한다. */
     @Value("${estate.geocode.delay-ms:120}")
     private long delayMs;
@@ -145,6 +155,308 @@ public class EstateGeocodeService {
 
     public boolean isConfigured() {
         return jusoKey != null && !jusoKey.isBlank();
+    }
+
+    public boolean isOffiConfigured() {
+        return (vworldKey != null && !vworldKey.isBlank())
+                || (kakaoKey != null && !kakaoKey.isBlank());
+    }
+
+    /** 오피스텔 거래 표에서 단지를 긁어 estate.offi_complex 에 채운다(기존 좌표 유지). */
+    public Map<String, Object> syncOffiComplexes(String sggCd) {
+        mapper.syncOffiComplexFromTrade(sggCd);
+        mapper.syncOffiComplexFromRent(sggCd);
+        return offiStats(sggCd);
+    }
+
+    public Map<String, Object> offiStats(String sggCd) {
+        Map<String, Object> stats = new LinkedHashMap<>(mapper.selectOffiComplexGeocodeStats(sggCd));
+        try {
+            stats.put("with_boundary", mapper.selectOffiComplexBoundaryCount(sggCd));
+        } catch (Exception e) {
+            stats.put("with_boundary", null);
+        }
+        return stats;
+    }
+
+    /**
+     * 오피스텔 단지 좌표를 {@code limit} 개 채운다.
+     *
+     * <p>1순위 VWorld 지오코더(지번 → 좌표 + PNU 동시 확보) → 2순위 Kakao 지번 주소 →
+     * 3순위 Kakao 키워드(시도+시군구+법정동+오피스텔명, 시군구/법정동 일치 검증).
+     */
+    public Map<String, Object> geocodeOffiBatch(int limit, String sggCd) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (!isOffiConfigured()) {
+            result.put("configured", false);
+            result.put("message", "VWorld(apikey.vworld) 또는 Kakao(apikey.kakao) API 키가 없습니다.");
+            return result;
+        }
+
+        List<Map<String, Object>> targets = mapper.selectPendingOffiComplexes(limit, sggCd, MAX_OFFI_TRIES);
+        int ok = 0;
+        int failed = 0;
+        int skipped = 0;
+        int vworldOk = 0;
+        int kakaoOk = 0;
+        boolean quotaExceeded = false;
+
+        for (Map<String, Object> row : targets) {
+            String offiSeq = str(row.get("offi_seq"));
+            try {
+                OffiGeoResult geo = resolveOffiCoord(row);
+                if (geo != null) {
+                    mapper.updateOffiComplexCoord(
+                            offiSeq, geo.x, geo.y, SRID_VWORLD,
+                            geo.pnu, geo.roadAddr, geo.source, geo.accuracy);
+                    ok++;
+                    if ("VWORLD".equals(geo.source)) {
+                        vworldOk++;
+                    } else {
+                        kakaoOk++;
+                    }
+                } else {
+                    mapper.markOffiComplexGeocodeFailed(offiSeq, "FAILED", "좌표를 찾지 못함");
+                    failed++;
+                }
+            } catch (QuotaExceededException e) {
+                log.warn("오피스텔 지오코딩 한도 초과로 중단합니다(처리 {}건 후)", ok + failed + skipped);
+                quotaExceeded = true;
+                break;
+            } catch (MissingAddressException e) {
+                mapper.markOffiComplexGeocodeFailed(offiSeq, "SKIPPED", e.getMessage());
+                skipped++;
+            } catch (Exception e) {
+                mapper.markOffiComplexGeocodeFailed(offiSeq, "FAILED", e.getClass().getSimpleName());
+                failed++;
+            }
+            sleep(delayMs);
+        }
+
+        result.put("configured", true);
+        result.put("picked", targets.size());
+        result.put("ok", ok);
+        result.put("vworldOk", vworldOk);
+        result.put("kakaoOk", kakaoOk);
+        result.put("failed", failed);
+        result.put("skipped", skipped);
+        result.put("quotaExceeded", quotaExceeded);
+        result.put("stats", offiStats(sggCd));
+        return result;
+    }
+
+    /** 오피스텔 필지 테두리(연속지적도 LP_PA_CBND_BUBUN)를 {@code limit} 개 채운다. */
+    public Map<String, Object> boundaryOffiBatch(int limit, String sggCd) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (vworldKey == null || vworldKey.isBlank()) {
+            result.put("configured", false);
+            result.put("message", "VWorld 인증키(apikey.vworld)가 없습니다.");
+            return result;
+        }
+
+        List<Map<String, Object>> targets = mapper.selectOffiComplexesForBoundary(limit, sggCd);
+        int ok = 0;
+        int missed = 0;
+        boolean quotaExceeded = false;
+
+        for (Map<String, Object> row : targets) {
+            String offiSeq = str(row.get("offi_seq"));
+            try {
+                String pnu = str(row.get("pnu"));
+                if (pnu.length() != 19) {
+                    pnu = lookupPnu(row);
+                }
+                if (pnu.length() != 19) {
+                    mapper.markOffiComplexBoundarySource(offiSeq, "NO_PNU");
+                    missed++;
+                    sleep(delayMs);
+                    continue;
+                }
+                String parcel = fetchParcelGeoJson(pnu);
+                if (parcel != null && mapper.updateOffiComplexBoundary(offiSeq, pnu, parcel, "VWORLD_CBND") > 0) {
+                    ok++;
+                } else {
+                    mapper.markOffiComplexBoundarySource(offiSeq, "NO_GEOM");
+                    missed++;
+                }
+            } catch (QuotaExceededException e) {
+                log.warn("오피스텔 테두리 수집 한도 초과로 중단합니다(처리 {}건 후)", ok + missed);
+                quotaExceeded = true;
+                break;
+            } catch (Exception e) {
+                log.warn("오피스텔 테두리 실패 {} : {}", offiSeq, e.getClass().getSimpleName());
+                missed++;
+            }
+            sleep(delayMs);
+        }
+
+        result.put("configured", true);
+        result.put("picked", targets.size());
+        result.put("ok", ok);
+        result.put("missed", missed);
+        result.put("quotaExceeded", quotaExceeded);
+        result.put("stats", offiStats(sggCd));
+        return result;
+    }
+
+    private OffiGeoResult resolveOffiCoord(Map<String, Object> row) throws Exception {
+        String sidoNm = str(row.get("sido_nm"));
+        String sggNm = str(row.get("sgg_nm"));
+        String umdNm = str(row.get("umd_nm"));
+        String jibun = str(row.get("jibun"));
+        String offiNm = str(row.get("offi_nm"));
+
+        if (umdNm.isBlank() && offiNm.isBlank()) {
+            throw new MissingAddressException("법정동·오피스텔명이 모두 비어 있습니다");
+        }
+
+        String fullJibun = (sidoNm + " " + sggNm + " " + umdNm + " " + jibun).replaceAll("\\s+", " ").trim();
+
+        // 1) VWorld 지번 지오코딩 (좌표 + 19자리 PNU 동시 확보)
+        if (!jibun.isBlank() && !umdNm.isBlank() && vworldKey != null && !vworldKey.isBlank()) {
+            OffiGeoResult vw = geocodeOffiByVworld(fullJibun);
+            if (vw != null) {
+                return vw;
+            }
+        }
+
+        // 2) Kakao 지번 주소 검색 (VWorld 누락·구지번 보완 + 도로명 주소 확보)
+        if (!jibun.isBlank() && !umdNm.isBlank() && kakaoKey != null && !kakaoKey.isBlank()) {
+            OffiGeoResult ka = geocodeOffiByKakaoAddress(fullJibun);
+            if (ka != null) {
+                return ka;
+            }
+        }
+
+        // 3) Kakao 키워드 검색 (지번이 비었거나 재개발·합필로 지번이 바뀐 오피스텔)
+        if (!offiNm.isBlank() && kakaoKey != null && !kakaoKey.isBlank()) {
+            String kwQuery = (sidoNm + " " + sggNm + " " + umdNm + " " + offiNm).replaceAll("\\s+", " ").trim();
+            OffiGeoResult kw = geocodeOffiByKakaoKeyword(kwQuery, sggNm, umdNm);
+            if (kw != null) {
+                return kw;
+            }
+        }
+        return null;
+    }
+
+    private OffiGeoResult geocodeOffiByVworld(String fullAddress) throws Exception {
+        String url = VWORLD_URL
+                + "?service=address&request=getcoord&version=2.0&crs=epsg:4326&type=PARCEL"
+                + "&address=" + enc(fullAddress)
+                + "&key=" + enc(vworldKey);
+        String body = call(url);
+        if (body.contains("QUOTA") || body.contains("OVER_LIMIT")
+                || (body.contains("\"status\"") && body.contains("ERROR") && body.contains("LIMIT"))) {
+            throw new QuotaExceededException();
+        }
+        JsonNode root = JSON.readTree(body).path("response");
+        if (!"OK".equals(root.path("status").asText())) {
+            return null;
+        }
+        JsonNode pt = root.path("result").path("point");
+        double x = pt.path("x").asDouble(0);
+        double y = pt.path("y").asDouble(0);
+        if (x == 0 || y == 0) {
+            return null;
+        }
+        String pnu = root.path("refined").path("structure").path("level4LC").asText("");
+        if (pnu.length() != 19) {
+            pnu = null;
+        }
+        return new OffiGeoResult(x, y, pnu, null, "VWORLD", "PARCEL");
+    }
+
+    private OffiGeoResult geocodeOffiByKakaoAddress(String fullAddress) throws Exception {
+        String url = KAKAO_ADDR_URL + "?query=" + enc(fullAddress) + "&size=1";
+        String body = callKakao(url);
+        JsonNode docs = JSON.readTree(body).path("documents");
+        if (!docs.isArray() || docs.isEmpty()) {
+            return null;
+        }
+        JsonNode doc = docs.get(0);
+        double x = doc.path("x").asDouble(0);
+        double y = doc.path("y").asDouble(0);
+        if (x == 0 || y == 0) {
+            return null;
+        }
+        String road = doc.path("road_address").path("address_name").asText("");
+        return new OffiGeoResult(x, y, null, road.isBlank() ? null : road, "KAKAO_ADDR", "PARCEL");
+    }
+
+    private OffiGeoResult geocodeOffiByKakaoKeyword(String query, String sggNm, String umdNm) throws Exception {
+        String url = KAKAO_KW_URL + "?query=" + enc(query) + "&size=3";
+        String body = callKakao(url);
+        JsonNode docs = JSON.readTree(body).path("documents");
+        if (!docs.isArray() || docs.isEmpty()) {
+            return null;
+        }
+        String sggToken = sggNm.isBlank() ? "" : sggNm.substring(sggNm.lastIndexOf(' ') + 1);
+        for (JsonNode doc : docs) {
+            String addr = doc.path("address_name").asText("");
+            String road = doc.path("road_address_name").asText("");
+            boolean regionMatches = (!umdNm.isBlank() && addr.contains(umdNm))
+                    || (!sggToken.isBlank() && (addr.contains(sggToken) || road.contains(sggToken)));
+            if (!regionMatches) {
+                continue;
+            }
+            double x = doc.path("x").asDouble(0);
+            double y = doc.path("y").asDouble(0);
+            if (x == 0 || y == 0) {
+                continue;
+            }
+            return new OffiGeoResult(x, y, null, road.isBlank() ? null : road, "KAKAO_KW", "KEYWORD");
+        }
+        return null;
+    }
+
+    private String callKakao(String urlText) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlText).openConnection();
+        try {
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("Authorization", "KakaoAK " + kakaoKey);
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
+            int status = conn.getResponseCode();
+            if (status == 429) {
+                throw new QuotaExceededException();
+            }
+            if (status != 200) {
+                throw new IllegalStateException("Kakao HTTP " + status);
+            }
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader reader =
+                    new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line);
+                }
+            }
+            String body = sb.toString();
+            if (body.contains("RequestThrottled") || body.contains("Quota")) {
+                throw new QuotaExceededException();
+            }
+            return body;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static final class OffiGeoResult {
+        private final double x;
+        private final double y;
+        private final String pnu;
+        private final String roadAddr;
+        private final String source;
+        private final String accuracy;
+
+        private OffiGeoResult(double x, double y, String pnu, String roadAddr, String source, String accuracy) {
+            this.x = x;
+            this.y = y;
+            this.pnu = pnu;
+            this.roadAddr = roadAddr;
+            this.source = source;
+            this.accuracy = accuracy;
+        }
     }
 
     /** 거래 표에서 단지를 긁어 단지 마스터에 채운다(좌표는 비운 채). 여러 번 돌려도 안전하다. */
