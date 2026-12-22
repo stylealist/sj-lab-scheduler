@@ -1314,6 +1314,216 @@
         ON CONFLICT DO NOTHING
         RETURNING id::text
     </select>
+
+    <update id="setLocalSynchronousCommitOff">
+        SET LOCAL synchronous_commit = off
+    </update>
+
+    <select id="insertRhTrades" parameterType="java.util.List" resultType="string">
+        INSERT INTO estate.rh_trade (
+            sgg_cd, umd_nm, jibun,
+            mhouse_nm, house_type, build_year, exclu_use_ar, land_ar, floor,
+            deal_year, deal_month, deal_day, deal_amount,
+            dealing_gbn, cdeal_type, cdeal_day, rgst_date,
+            estate_agent_sgg_nm, sler_gbn, buyer_gbn,
+            created_at
+        )
+        SELECT
+            t.sgg_cd, t.umd_nm, t.jibun,
+            t.mhouse_nm, t.house_type,
+            t.build_year::integer,
+            t.exclu_use_ar::numeric,
+            t.land_ar::numeric,
+            t.floor::integer,
+            t.deal_year::integer,
+            t.deal_month::integer,
+            t.deal_day::integer,
+            t.deal_amount::bigint,
+            t.dealing_gbn, t.cdeal_type, t.cdeal_day, t.rgst_date,
+            t.estate_agent_sgg_nm, t.sler_gbn, t.buyer_gbn,
+            CASE
+                WHEN t.created_at IS NULL THEN NOW()
+                ELSE t.created_at::timestamp
+            END
+        FROM (
+            VALUES
+            <foreach collection="list" item="i" separator=",">
+                (
+                    #{i.sggCd}, #{i.umdNm}, #{i.jibun},
+                    #{i.mhouseNm}, #{i.houseType}, #{i.buildYear}, #{i.excluUseAr}, #{i.landAr}, #{i.floor},
+                    #{i.dealYear}, #{i.dealMonth}, #{i.dealDay}, #{i.dealAmount},
+                    #{i.dealingGbn}, #{i.cdealType}, #{i.cdealDay}, #{i.rgstDate},
+                    #{i.estateAgentSggNm}, #{i.slerGbn}, #{i.buyerGbn},
+                    #{i.createdAt}
+                )
+            </foreach>
+        ) AS t(
+            sgg_cd, umd_nm, jibun,
+            mhouse_nm, house_type, build_year, exclu_use_ar, land_ar, floor,
+            deal_year, deal_month, deal_day, deal_amount,
+            dealing_gbn, cdeal_type, cdeal_day, rgst_date,
+            estate_agent_sgg_nm, sler_gbn, buyer_gbn,
+            created_at
+        )
+        ON CONFLICT DO NOTHING
+        RETURNING id::text
+    </select>
+
+    <select id="insertRhRents" parameterType="java.util.List" resultType="string">
+        INSERT INTO estate.rh_rent (
+            sgg_cd, umd_nm, jibun,
+            mhouse_nm, house_type, build_year, exclu_use_ar, floor,
+            deal_year, deal_month, deal_day,
+            deposit, monthly_rent,
+            contract_term, contract_type, use_rr_right,
+            pre_deposit, pre_monthly_rent,
+            created_at
+        )
+        SELECT
+            t.sgg_cd, t.umd_nm, t.jibun,
+            t.mhouse_nm, t.house_type,
+            t.build_year::integer,
+            t.exclu_use_ar::numeric,
+            t.floor::integer,
+            t.deal_year::integer,
+            t.deal_month::integer,
+            t.deal_day::integer,
+            t.deposit::bigint,
+            t.monthly_rent::bigint,
+            t.contract_term, t.contract_type, t.use_rr_right,
+            t.pre_deposit::bigint,
+            t.pre_monthly_rent::bigint,
+            CASE
+                WHEN t.created_at IS NULL THEN NOW()
+                ELSE t.created_at::timestamp
+            END
+        FROM (
+            VALUES
+            <foreach collection="list" item="i" separator=",">
+                (
+                    #{i.sggCd}, #{i.umdNm}, #{i.jibun},
+                    #{i.mhouseNm}, #{i.houseType}, #{i.buildYear}, #{i.excluUseAr}, #{i.floor},
+                    #{i.dealYear}, #{i.dealMonth}, #{i.dealDay},
+                    #{i.deposit}, #{i.monthlyRent},
+                    #{i.contractTerm}, #{i.contractType}, #{i.useRRRight},
+                    #{i.preDeposit}, #{i.preMonthlyRent},
+                    #{i.createdAt}
+                )
+            </foreach>
+        ) AS t(
+            sgg_cd, umd_nm, jibun,
+            mhouse_nm, house_type, build_year, exclu_use_ar, floor,
+            deal_year, deal_month, deal_day,
+            deposit, monthly_rent,
+            contract_term, contract_type, use_rr_right,
+            pre_deposit, pre_monthly_rent,
+            created_at
+        )
+        ON CONFLICT DO NOTHING
+        RETURNING id::text
+    </select>
+
+    <select id="insertShTrades" parameterType="java.util.List" resultType="string">
+        INSERT INTO estate.sh_trade (
+            sgg_cd, umd_nm, jibun,
+            house_type, build_year, total_floor_ar, plottage_ar,
+            deal_year, deal_month, deal_day, deal_amount,
+            dealing_gbn, cdeal_type, cdeal_day,
+            estate_agent_sgg_nm, sler_gbn, buyer_gbn,
+            created_at
+        )
+        SELECT
+            t.sgg_cd, t.umd_nm, t.jibun,
+            t.house_type,
+            t.build_year::integer,
+            t.total_floor_ar::numeric,
+            t.plottage_ar::numeric,
+            t.deal_year::integer,
+            t.deal_month::integer,
+            t.deal_day::integer,
+            t.deal_amount::bigint,
+            t.dealing_gbn, t.cdeal_type, t.cdeal_day,
+            t.estate_agent_sgg_nm, t.sler_gbn, t.buyer_gbn,
+            CASE
+                WHEN t.created_at IS NULL THEN NOW()
+                ELSE t.created_at::timestamp
+            END
+        FROM (
+            VALUES
+            <foreach collection="list" item="i" separator=",">
+                (
+                    #{i.sggCd}, #{i.umdNm}, #{i.jibun},
+                    #{i.houseType}, #{i.buildYear}, #{i.totalFloorAr}, #{i.plottageAr},
+                    #{i.dealYear}, #{i.dealMonth}, #{i.dealDay}, #{i.dealAmount},
+                    #{i.dealingGbn}, #{i.cdealType}, #{i.cdealDay},
+                    #{i.estateAgentSggNm}, #{i.slerGbn}, #{i.buyerGbn},
+                    #{i.createdAt}
+                )
+            </foreach>
+        ) AS t(
+            sgg_cd, umd_nm, jibun,
+            house_type, build_year, total_floor_ar, plottage_ar,
+            deal_year, deal_month, deal_day, deal_amount,
+            dealing_gbn, cdeal_type, cdeal_day,
+            estate_agent_sgg_nm, sler_gbn, buyer_gbn,
+            created_at
+        )
+        ON CONFLICT DO NOTHING
+        RETURNING id::text
+    </select>
+
+    <select id="insertShRents" parameterType="java.util.List" resultType="string">
+        INSERT INTO estate.sh_rent (
+            sgg_cd, umd_nm,
+            house_type, build_year, total_floor_ar,
+            deal_year, deal_month, deal_day,
+            deposit, monthly_rent,
+            contract_term, contract_type, use_rr_right,
+            pre_deposit, pre_monthly_rent,
+            created_at
+        )
+        SELECT
+            t.sgg_cd, t.umd_nm,
+            t.house_type,
+            t.build_year::integer,
+            t.total_floor_ar::numeric,
+            t.deal_year::integer,
+            t.deal_month::integer,
+            t.deal_day::integer,
+            t.deposit::bigint,
+            t.monthly_rent::bigint,
+            t.contract_term, t.contract_type, t.use_rr_right,
+            t.pre_deposit::bigint,
+            t.pre_monthly_rent::bigint,
+            CASE
+                WHEN t.created_at IS NULL THEN NOW()
+                ELSE t.created_at::timestamp
+            END
+        FROM (
+            VALUES
+            <foreach collection="list" item="i" separator=",">
+                (
+                    #{i.sggCd}, #{i.umdNm},
+                    #{i.houseType}, #{i.buildYear}, #{i.totalFloorAr},
+                    #{i.dealYear}, #{i.dealMonth}, #{i.dealDay},
+                    #{i.deposit}, #{i.monthlyRent},
+                    #{i.contractTerm}, #{i.contractType}, #{i.useRRRight},
+                    #{i.preDeposit}, #{i.preMonthlyRent},
+                    #{i.createdAt}
+                )
+            </foreach>
+        ) AS t(
+            sgg_cd, umd_nm,
+            house_type, build_year, total_floor_ar,
+            deal_year, deal_month, deal_day,
+            deposit, monthly_rent,
+            contract_term, contract_type, use_rr_right,
+            pre_deposit, pre_monthly_rent,
+            created_at
+        )
+        ON CONFLICT DO NOTHING
+        RETURNING id::text
+    </select>
     <!--
       학교(초·중·고) 적재 — 부동산 지도의 학군 레이어가 읽는다.
 

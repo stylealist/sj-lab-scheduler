@@ -275,6 +275,118 @@ public class ApisDataServiceImpl implements ApisDataService {
     }
 
     @Override
+    @Transactional
+    public int insertRhTrades(List<Map<String, Object>> item) throws Exception {
+        if (item == null || item.isEmpty()) return 0;
+
+        List<RhTradesInfoDto> allDataToInsert = mapToRhTradesDtos(item);
+        if (allDataToInsert.isEmpty()) return 0;
+
+        allDataToInsert.sort(Comparator
+                .comparing(RhTradesInfoDto::getSggCd, Comparator.nullsLast(String::compareTo))
+                .thenComparing(RhTradesInfoDto::getUmdNm, Comparator.nullsLast(String::compareTo))
+                .thenComparing(RhTradesInfoDto::getJibun, Comparator.nullsLast(String::compareTo))
+                .thenComparing(RhTradesInfoDto::getMhouseNm, Comparator.nullsLast(String::compareTo))
+                .thenComparing(RhTradesInfoDto::getDealYear, Comparator.nullsLast(Integer::compareTo))
+                .thenComparing(RhTradesInfoDto::getDealMonth, Comparator.nullsLast(Integer::compareTo)));
+
+        mapper.setLocalSynchronousCommitOff();
+        final int batchSize = 1200;
+        int inserted = 0;
+        for (int i = 0; i < allDataToInsert.size(); i += batchSize) {
+            List<RhTradesInfoDto> chunk = allDataToInsert.subList(i, Math.min(i + batchSize, allDataToInsert.size()));
+            List<String> insertedCodes = mapper.insertRhTrades(chunk);
+            inserted += (insertedCodes != null ? insertedCodes.size() : 0);
+        }
+        log.info("연립·다세대 매매 적재: 입력 {}건 → 신규 {}건", allDataToInsert.size(), inserted);
+        return inserted;
+    }
+
+    @Override
+    @Transactional
+    public int insertRhRents(List<Map<String, Object>> item) throws Exception {
+        if (item == null || item.isEmpty()) return 0;
+
+        List<RhRentsInfoDto> allDataToInsert = mapToRhRentsDtos(item);
+        if (allDataToInsert.isEmpty()) return 0;
+
+        allDataToInsert.sort(Comparator
+                .comparing(RhRentsInfoDto::getSggCd, Comparator.nullsLast(String::compareTo))
+                .thenComparing(RhRentsInfoDto::getUmdNm, Comparator.nullsLast(String::compareTo))
+                .thenComparing(RhRentsInfoDto::getJibun, Comparator.nullsLast(String::compareTo))
+                .thenComparing(RhRentsInfoDto::getMhouseNm, Comparator.nullsLast(String::compareTo))
+                .thenComparing(RhRentsInfoDto::getDealYear, Comparator.nullsLast(Integer::compareTo))
+                .thenComparing(RhRentsInfoDto::getDealMonth, Comparator.nullsLast(Integer::compareTo)));
+
+        mapper.setLocalSynchronousCommitOff();
+        final int batchSize = 1200;
+        int inserted = 0;
+        for (int i = 0; i < allDataToInsert.size(); i += batchSize) {
+            List<RhRentsInfoDto> chunk = allDataToInsert.subList(i, Math.min(i + batchSize, allDataToInsert.size()));
+            List<String> insertedCodes = mapper.insertRhRents(chunk);
+            inserted += (insertedCodes != null ? insertedCodes.size() : 0);
+        }
+        log.info("연립·다세대 전월세 적재: 입력 {}건 → 신규 {}건", allDataToInsert.size(), inserted);
+        return inserted;
+    }
+
+    @Override
+    @Transactional
+    public int insertShTrades(List<Map<String, Object>> item) throws Exception {
+        if (item == null || item.isEmpty()) return 0;
+
+        List<ShTradesInfoDto> allDataToInsert = mapToShTradesDtos(item);
+        if (allDataToInsert.isEmpty()) return 0;
+
+        allDataToInsert.sort(Comparator
+                .comparing(ShTradesInfoDto::getSggCd, Comparator.nullsLast(String::compareTo))
+                .thenComparing(ShTradesInfoDto::getUmdNm, Comparator.nullsLast(String::compareTo))
+                .thenComparing(ShTradesInfoDto::getJibun, Comparator.nullsLast(String::compareTo))
+                .thenComparing(ShTradesInfoDto::getHouseType, Comparator.nullsLast(String::compareTo))
+                .thenComparing(ShTradesInfoDto::getDealYear, Comparator.nullsLast(Integer::compareTo))
+                .thenComparing(ShTradesInfoDto::getDealMonth, Comparator.nullsLast(Integer::compareTo)));
+
+        mapper.setLocalSynchronousCommitOff();
+        final int batchSize = 1200;
+        int inserted = 0;
+        for (int i = 0; i < allDataToInsert.size(); i += batchSize) {
+            List<ShTradesInfoDto> chunk = allDataToInsert.subList(i, Math.min(i + batchSize, allDataToInsert.size()));
+            List<String> insertedCodes = mapper.insertShTrades(chunk);
+            inserted += (insertedCodes != null ? insertedCodes.size() : 0);
+        }
+        log.info("단독·다가구 매매 적재: 입력 {}건 → 신규 {}건", allDataToInsert.size(), inserted);
+        return inserted;
+    }
+
+    @Override
+    @Transactional
+    public int insertShRents(List<Map<String, Object>> item) throws Exception {
+        if (item == null || item.isEmpty()) return 0;
+
+        List<ShRentsInfoDto> allDataToInsert = mapToShRentsDtos(item);
+        if (allDataToInsert.isEmpty()) return 0;
+
+        allDataToInsert.sort(Comparator
+                .comparing(ShRentsInfoDto::getSggCd, Comparator.nullsLast(String::compareTo))
+                .thenComparing(ShRentsInfoDto::getUmdNm, Comparator.nullsLast(String::compareTo))
+                .thenComparing(ShRentsInfoDto::getHouseType, Comparator.nullsLast(String::compareTo))
+                .thenComparing(ShRentsInfoDto::getBuildYear, Comparator.nullsLast(Integer::compareTo))
+                .thenComparing(ShRentsInfoDto::getDealYear, Comparator.nullsLast(Integer::compareTo))
+                .thenComparing(ShRentsInfoDto::getDealMonth, Comparator.nullsLast(Integer::compareTo)));
+
+        mapper.setLocalSynchronousCommitOff();
+        final int batchSize = 1200;
+        int inserted = 0;
+        for (int i = 0; i < allDataToInsert.size(); i += batchSize) {
+            List<ShRentsInfoDto> chunk = allDataToInsert.subList(i, Math.min(i + batchSize, allDataToInsert.size()));
+            List<String> insertedCodes = mapper.insertShRents(chunk);
+            inserted += (insertedCodes != null ? insertedCodes.size() : 0);
+        }
+        log.info("단독·다가구 전월세 적재: 입력 {}건 → 신규 {}건", allDataToInsert.size(), inserted);
+        return inserted;
+    }
+
+    @Override
     public int insertFcltInfo(List<Map<String, Object>> item) throws Exception {
         if (item == null || item.isEmpty()) return 0;
 
@@ -758,6 +870,152 @@ public class ApisDataServiceImpl implements ApisDataService {
                     .dealMonth(toInt(first(m, "dealMonth", "deal_month")))
                     .dealDay(toInt(first(m, "dealDay", "deal_day")))
                     // 천 단위 쉼표("19,250")가 포함되므로 반드시 toLong 사용
+                    .deposit(toLong(first(m, "deposit")))
+                    .monthlyRent(toLong(first(m, "monthlyRent", "monthly_rent")))
+                    .contractTerm(s(first(m, "contractTerm", "contract_term")))
+                    .contractType(s(first(m, "contractType", "contract_type")))
+                    .useRRRight(s(first(m, "useRRRight", "use_rr_right")))
+                    .preDeposit(toLong(first(m, "preDeposit", "pre_deposit")))
+                    .preMonthlyRent(toLong(first(m, "preMonthlyRent", "pre_monthly_rent")))
+                    .createdAt(String.valueOf(LocalDateTime.now()))
+                    .build();
+            dtos.add(dto);
+        }
+        return dtos;
+    }
+
+    private static final java.math.BigDecimal MAX_AREA_10_4 = new java.math.BigDecimal("999999.9999");
+    private static final java.math.BigDecimal MAX_AREA_12_4 = new java.math.BigDecimal("99999999.9999");
+
+    private static java.math.BigDecimal safeArea(java.math.BigDecimal v, java.math.BigDecimal maxAbs) {
+        if (v == null) return null;
+        return v.abs().compareTo(maxAbs) > 0 ? null : v;
+    }
+
+    private List<RhTradesInfoDto> mapToRhTradesDtos(List<Map<String, Object>> list) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+
+        List<RhTradesInfoDto> dtos = new ArrayList<>(list.size());
+        for (Map<String, Object> m : list) {
+            String sggCd = s(first(m, "sggCd", "sgg_cd"));
+            Integer dealYear = toInt(first(m, "dealYear", "deal_year"));
+            if (isBlank(sggCd) || dealYear == null) continue;
+
+            RhTradesInfoDto dto = RhTradesInfoDto.builder()
+                    .sggCd(sggCd)
+                    .umdNm(s(first(m, "umdNm", "umd_nm")))
+                    .jibun(s(first(m, "jibun")))
+                    .mhouseNm(s(first(m, "mhouseNm", "mhouse_nm")))
+                    .houseType(s(first(m, "houseType", "house_type")))
+                    .buildYear(toInt(first(m, "buildYear", "build_year")))
+                    .excluUseAr(safeArea(decimal(first(m, "excluUseAr", "exclu_use_ar")), MAX_AREA_10_4))
+                    .landAr(safeArea(decimal(first(m, "landAr", "land_ar")), MAX_AREA_12_4))
+                    .floor(toInt(first(m, "floor")))
+                    .dealYear(dealYear)
+                    .dealMonth(toInt(first(m, "dealMonth", "deal_month")))
+                    .dealDay(toInt(first(m, "dealDay", "deal_day")))
+                    .dealAmount(toLong(first(m, "dealAmount", "deal_amount")))
+                    .dealingGbn(s(first(m, "dealingGbn", "dealing_gbn")))
+                    .cdealType(s(first(m, "cdealType", "cdeal_type")))
+                    .cdealDay(s(first(m, "cdealDay", "cdeal_day")))
+                    .rgstDate(s(first(m, "rgstDate", "rgst_date")))
+                    .estateAgentSggNm(s(first(m, "estateAgentSggNm", "estate_agent_sgg_nm")))
+                    .slerGbn(s(first(m, "slerGbn", "sler_gbn")))
+                    .buyerGbn(s(first(m, "buyerGbn", "buyer_gbn")))
+                    .createdAt(String.valueOf(LocalDateTime.now()))
+                    .build();
+            dtos.add(dto);
+        }
+        return dtos;
+    }
+
+    private List<RhRentsInfoDto> mapToRhRentsDtos(List<Map<String, Object>> list) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+
+        List<RhRentsInfoDto> dtos = new ArrayList<>(list.size());
+        for (Map<String, Object> m : list) {
+            String sggCd = s(first(m, "sggCd", "sgg_cd"));
+            Integer dealYear = toInt(first(m, "dealYear", "deal_year"));
+            if (isBlank(sggCd) || dealYear == null) continue;
+
+            RhRentsInfoDto dto = RhRentsInfoDto.builder()
+                    .sggCd(sggCd)
+                    .umdNm(s(first(m, "umdNm", "umd_nm")))
+                    .jibun(s(first(m, "jibun")))
+                    .mhouseNm(s(first(m, "mhouseNm", "mhouse_nm")))
+                    .houseType(s(first(m, "houseType", "house_type")))
+                    .buildYear(toInt(first(m, "buildYear", "build_year")))
+                    .excluUseAr(safeArea(decimal(first(m, "excluUseAr", "exclu_use_ar")), MAX_AREA_10_4))
+                    .floor(toInt(first(m, "floor")))
+                    .dealYear(dealYear)
+                    .dealMonth(toInt(first(m, "dealMonth", "deal_month")))
+                    .dealDay(toInt(first(m, "dealDay", "deal_day")))
+                    .deposit(toLong(first(m, "deposit")))
+                    .monthlyRent(toLong(first(m, "monthlyRent", "monthly_rent")))
+                    .contractTerm(s(first(m, "contractTerm", "contract_term")))
+                    .contractType(s(first(m, "contractType", "contract_type")))
+                    .useRRRight(s(first(m, "useRRRight", "use_rr_right")))
+                    .preDeposit(toLong(first(m, "preDeposit", "pre_deposit")))
+                    .preMonthlyRent(toLong(first(m, "preMonthlyRent", "pre_monthly_rent")))
+                    .createdAt(String.valueOf(LocalDateTime.now()))
+                    .build();
+            dtos.add(dto);
+        }
+        return dtos;
+    }
+
+    private List<ShTradesInfoDto> mapToShTradesDtos(List<Map<String, Object>> list) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+
+        List<ShTradesInfoDto> dtos = new ArrayList<>(list.size());
+        for (Map<String, Object> m : list) {
+            String sggCd = s(first(m, "sggCd", "sgg_cd"));
+            Integer dealYear = toInt(first(m, "dealYear", "deal_year"));
+            if (isBlank(sggCd) || dealYear == null) continue;
+
+            ShTradesInfoDto dto = ShTradesInfoDto.builder()
+                    .sggCd(sggCd)
+                    .umdNm(s(first(m, "umdNm", "umd_nm")))
+                    .jibun(s(first(m, "jibun")))
+                    .houseType(s(first(m, "houseType", "house_type")))
+                    .buildYear(toInt(first(m, "buildYear", "build_year")))
+                    .totalFloorAr(safeArea(decimal(first(m, "totalFloorAr", "total_floor_ar")), MAX_AREA_12_4))
+                    .plottageAr(safeArea(decimal(first(m, "plottageAr", "plottage_ar")), MAX_AREA_12_4))
+                    .dealYear(dealYear)
+                    .dealMonth(toInt(first(m, "dealMonth", "deal_month")))
+                    .dealDay(toInt(first(m, "dealDay", "deal_day")))
+                    .dealAmount(toLong(first(m, "dealAmount", "deal_amount")))
+                    .dealingGbn(s(first(m, "dealingGbn", "dealing_gbn")))
+                    .cdealType(s(first(m, "cdealType", "cdeal_type")))
+                    .cdealDay(s(first(m, "cdealDay", "cdeal_day")))
+                    .estateAgentSggNm(s(first(m, "estateAgentSggNm", "estate_agent_sgg_nm")))
+                    .slerGbn(s(first(m, "slerGbn", "sler_gbn")))
+                    .buyerGbn(s(first(m, "buyerGbn", "buyer_gbn")))
+                    .createdAt(String.valueOf(LocalDateTime.now()))
+                    .build();
+            dtos.add(dto);
+        }
+        return dtos;
+    }
+
+    private List<ShRentsInfoDto> mapToShRentsDtos(List<Map<String, Object>> list) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+
+        List<ShRentsInfoDto> dtos = new ArrayList<>(list.size());
+        for (Map<String, Object> m : list) {
+            String sggCd = s(first(m, "sggCd", "sgg_cd"));
+            Integer dealYear = toInt(first(m, "dealYear", "deal_year"));
+            if (isBlank(sggCd) || dealYear == null) continue;
+
+            ShRentsInfoDto dto = ShRentsInfoDto.builder()
+                    .sggCd(sggCd)
+                    .umdNm(s(first(m, "umdNm", "umd_nm")))
+                    .houseType(s(first(m, "houseType", "house_type")))
+                    .buildYear(toInt(first(m, "buildYear", "build_year")))
+                    .totalFloorAr(safeArea(decimal(first(m, "totalFloorAr", "total_floor_ar")), MAX_AREA_12_4))
+                    .dealYear(dealYear)
+                    .dealMonth(toInt(first(m, "dealMonth", "deal_month")))
+                    .dealDay(toInt(first(m, "dealDay", "deal_day")))
                     .deposit(toLong(first(m, "deposit")))
                     .monthlyRent(toLong(first(m, "monthlyRent", "monthly_rent")))
                     .contractTerm(s(first(m, "contractTerm", "contract_term")))

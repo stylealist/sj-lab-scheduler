@@ -677,7 +677,9 @@ public class ApisDataSchedulerController {
         selectServiceKeyFor(base);
 
         try {
-            List<SggInfoDto> sggList = commonService.selectSggList();
+            List<SggInfoDto> sggList = new ArrayList<>(commonService.selectSggList());
+            sggList.sort(java.util.Comparator.comparing(
+                    SggInfoDto::getSggCd, java.util.Comparator.nullsLast(String::compareTo)));
 
             // [지역별 루프]
             for (SggInfoDto sggData : sggList) {
@@ -830,7 +832,9 @@ public class ApisDataSchedulerController {
         selectServiceKeyFor(base);
 
         try {
-            List<SggInfoDto> sggList = commonService.selectSggList();
+            List<SggInfoDto> sggList = new ArrayList<>(commonService.selectSggList());
+            sggList.sort(java.util.Comparator.comparing(
+                    SggInfoDto::getSggCd, java.util.Comparator.nullsLast(String::compareTo)));
 
             // [지역별 루프]
             for (SggInfoDto sggData : sggList) {
@@ -1015,6 +1019,154 @@ public class ApisDataSchedulerController {
                 "monthCount", months.size(), "inserted", inserted, "skipped", skipped);
     }
 
+    /**
+     * 공공데이터포털 국토교통부_연립다세대 매매 실거래가 수집 (매일 08:00).
+     */
+    @Scheduled(cron = "0 00 08 * * *")
+    public void rhTrades() {
+        collectOffiDeals(
+                "연립·다세대 매매",
+                "https://apis.data.go.kr/1613000/RTMSDataSvcRHTrade2/getRTMSDataSvcRHTrade2",
+                defaultMonths(),
+                apisDataService::insertRhTrades);
+    }
+
+    /**
+     * 연립·다세대(빌라) 매매 수동·백필 수집.
+     *
+     * <pre>
+     * GET /scheduler/apis/housing/rhTrades?from=202601&amp;to=202612
+     * </pre>
+     */
+    @RequestMapping("/apis/housing/rhTrades")
+    public Map<String, Object> rhTradesBackfill(
+            @RequestParam(value = "from", required = false) String from,
+            @RequestParam(value = "to", required = false) String to) {
+        List<String> months = monthRange(from, to);
+        log.info("[연립·다세대 매매 백필] 대상 {}개월: {}", months.size(), months);
+        com.example.scheduler.util.DataConverter.resetSkippedCount();
+        int inserted = collectOffiDeals(
+                "연립·다세대 매매",
+                "https://apis.data.go.kr/1613000/RTMSDataSvcRHTrade2/getRTMSDataSvcRHTrade2",
+                months,
+                apisDataService::insertRhTrades);
+        int skipped = com.example.scheduler.util.DataConverter.skippedCount();
+        log.info("[연립·다세대 매매 백필] 완료 — 새로 적재 {}건 (건너뜀 {}건)", inserted, skipped);
+        return Map.of("dataset", "rhTrades", "months", months,
+                "monthCount", months.size(), "inserted", inserted, "skipped", skipped);
+    }
+
+    /**
+     * 공공데이터포털 국토교통부_연립다세대 전월세 수집 (매일 08:30).
+     */
+    @Scheduled(cron = "0 30 08 * * *")
+    public void rhRents() {
+        collectOffiDeals(
+                "연립·다세대 전월세",
+                "https://apis.data.go.kr/1613000/RTMSDataSvcRHRent/getRTMSDataSvcRHRent",
+                defaultMonths(),
+                apisDataService::insertRhRents);
+    }
+
+    /**
+     * 연립·다세대(빌라) 전월세 수동·백필 수집.
+     *
+     * <pre>
+     * GET /scheduler/apis/housing/rhRents?from=202601&amp;to=202612
+     * </pre>
+     */
+    @RequestMapping("/apis/housing/rhRents")
+    public Map<String, Object> rhRentsBackfill(
+            @RequestParam(value = "from", required = false) String from,
+            @RequestParam(value = "to", required = false) String to) {
+        List<String> months = monthRange(from, to);
+        log.info("[연립·다세대 전월세 백필] 대상 {}개월: {}", months.size(), months);
+        com.example.scheduler.util.DataConverter.resetSkippedCount();
+        int inserted = collectOffiDeals(
+                "연립·다세대 전월세",
+                "https://apis.data.go.kr/1613000/RTMSDataSvcRHRent/getRTMSDataSvcRHRent",
+                months,
+                apisDataService::insertRhRents);
+        int skipped = com.example.scheduler.util.DataConverter.skippedCount();
+        log.info("[연립·다세대 전월세 백필] 완료 — 새로 적재 {}건 (건너뜀 {}건)", inserted, skipped);
+        return Map.of("dataset", "rhRents", "months", months,
+                "monthCount", months.size(), "inserted", inserted, "skipped", skipped);
+    }
+
+    /**
+     * 공공데이터포털 국토교통부_단독/다가구 매매 실거래가 수집 (매일 09:00).
+     */
+    @Scheduled(cron = "0 00 09 * * *")
+    public void shTrades() {
+        collectOffiDeals(
+                "단독·다가구 매매",
+                "https://apis.data.go.kr/1613000/RTMSDataSvcSHTrade/getRTMSDataSvcSHTrade",
+                defaultMonths(),
+                apisDataService::insertShTrades);
+    }
+
+    /**
+     * 단독·다가구 매매 수동·백필 수집.
+     *
+     * <pre>
+     * GET /scheduler/apis/housing/shTrades?from=202601&amp;to=202612
+     * </pre>
+     */
+    @RequestMapping("/apis/housing/shTrades")
+    public Map<String, Object> shTradesBackfill(
+            @RequestParam(value = "from", required = false) String from,
+            @RequestParam(value = "to", required = false) String to) {
+        List<String> months = monthRange(from, to);
+        log.info("[단독·다가구 매매 백필] 대상 {}개월: {}", months.size(), months);
+        com.example.scheduler.util.DataConverter.resetSkippedCount();
+        int inserted = collectOffiDeals(
+                "단독·다가구 매매",
+                "https://apis.data.go.kr/1613000/RTMSDataSvcSHTrade/getRTMSDataSvcSHTrade",
+                months,
+                apisDataService::insertShTrades);
+        int skipped = com.example.scheduler.util.DataConverter.skippedCount();
+        log.info("[단독·다가구 매매 백필] 완료 — 새로 적재 {}건 (건너뜀 {}건)", inserted, skipped);
+        return Map.of("dataset", "shTrades", "months", months,
+                "monthCount", months.size(), "inserted", inserted, "skipped", skipped);
+    }
+
+    /**
+     * 공공데이터포털 국토교통부_단독/다가구 전월세 수집 (매일 09:30).
+     */
+    @Scheduled(cron = "0 30 09 * * *")
+    public void shRents() {
+        collectOffiDeals(
+                "단독·다가구 전월세",
+                "https://apis.data.go.kr/1613000/RTMSDataSvcSHRent/getRTMSDataSvcSHRent",
+                defaultMonths(),
+                apisDataService::insertShRents);
+    }
+
+    /**
+     * 단독·다가구 전월세 수동·백필 수집.
+     *
+     * <pre>
+     * GET /scheduler/apis/housing/shRents?from=202601&amp;to=202612
+     * </pre>
+     */
+    @RequestMapping("/apis/housing/shRents")
+    public Map<String, Object> shRentsBackfill(
+            @RequestParam(value = "from", required = false) String from,
+            @RequestParam(value = "to", required = false) String to) {
+        List<String> months = monthRange(from, to);
+        log.info("[단독·다가구 전월세 백필] 대상 {}개월: {}", months.size(), months);
+        com.example.scheduler.util.DataConverter.resetSkippedCount();
+        int inserted = collectOffiDeals(
+                "단독·다가구 전월세",
+                "https://apis.data.go.kr/1613000/RTMSDataSvcSHRent/getRTMSDataSvcSHRent",
+                months,
+                apisDataService::insertShRents);
+        int skipped = com.example.scheduler.util.DataConverter.skippedCount();
+        log.info("[단독·다가구 전월세 백필] 완료 — 새로 적재 {}건 (건너뜀 {}건)", inserted, skipped);
+        return Map.of("dataset", "shRents", "months", months,
+                "monthCount", months.size(), "inserted", inserted, "skipped", skipped);
+    }
+
     @FunctionalInterface
     private interface DealBatchInserter {
         int insert(List<Map<String, Object>> items) throws Exception;
@@ -1029,7 +1181,9 @@ public class ApisDataSchedulerController {
         selectServiceKeyFor(base);
 
         try {
-            List<SggInfoDto> sggList = commonService.selectSggList();
+            List<SggInfoDto> sggList = new ArrayList<>(commonService.selectSggList());
+            sggList.sort(java.util.Comparator.comparing(
+                    SggInfoDto::getSggCd, java.util.Comparator.nullsLast(String::compareTo)));
 
             for (SggInfoDto sggData : sggList) {
                 String lawdCd = sggData.getSggCd();
@@ -1083,6 +1237,7 @@ public class ApisDataSchedulerController {
                         sggTotalData.addAll(extractItemList(pageItems));
                         pauseBetweenCalls();
                     }
+                    pauseBetweenCalls();
                 }
 
                 if (!sggTotalData.isEmpty()) {

@@ -25,6 +25,11 @@ public interface ApisDataMapper {
     List<String> insertAptRents(@Param("list") List<AptRentsInfoDto> list);
     List<String> insertOffiTrades(@Param("list") List<OffiTradesInfoDto> list);
     List<String> insertOffiRents(@Param("list") List<OffiRentsInfoDto> list);
+    void setLocalSynchronousCommitOff();
+    List<String> insertRhTrades(@Param("list") List<RhTradesInfoDto> list);
+    List<String> insertRhRents(@Param("list") List<RhRentsInfoDto> list);
+    List<String> insertShTrades(@Param("list") List<ShTradesInfoDto> list);
+    List<String> insertShRents(@Param("list") List<ShRentsInfoDto> list);
     // ── 아파트 단지 마스터(estate.apt_complex) — 지도용 좌표 ────────────────
     // 실거래 API 는 좌표를 주지 않는다. 단지 4.5만 개만 지오코딩해 apt_seq 로 거래에 붙인다.
     // 표 정의는 sj-lab/db/estate/estate_apt_complex.sql (DDL 은 담당자 실행).
