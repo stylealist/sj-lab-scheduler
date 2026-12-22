@@ -147,4 +147,73 @@ public class EstateGeocodeController {
                 "configured", geocodeService.isOffiConfigured(),
                 "stats", geocodeService.offiStats(sggCd)));
     }
+
+    // ── 연립·다세대(빌라) 단지 마스터(estate.rh_complex) ─────────────────────
+
+    /** 연립·다세대 거래 표 → estate.rh_complex 동기화(기존 좌표·테두리 유지). */
+    @GetMapping("/estate/rh/complex/sync")
+    public ResponseEntity<Map<String, Object>> syncRh(
+            @RequestParam(required = false) String sggCd) {
+        log.info(">> 연립·다세대 단지 마스터 동기화 시작 (sggCd={})", sggCd == null ? "전체" : sggCd);
+        Map<String, Object> stats = geocodeService.syncRhComplexes(sggCd);
+        log.info(">> 연립·다세대 단지 마스터 동기화 완료: {}", stats);
+        return ResponseEntity.ok(stats);
+    }
+
+    /** 기존 동별 법정동코드 + 지번으로 미처리 연립·다세대 19자리 PNU 일괄 조립. */
+    @GetMapping("/estate/rh/complex/derive-pnu")
+    public ResponseEntity<Map<String, Object>> deriveRhPnu(
+            @RequestParam(required = false) String sggCd) {
+        log.info(">> 연립·다세대 PNU 일괄 조립 시작 (sggCd={})", sggCd == null ? "전체" : sggCd);
+        Map<String, Object> res = geocodeService.deriveRhPnus(sggCd);
+        log.info(">> 연립·다세대 PNU 일괄 조립 완료: {}", res);
+        return ResponseEntity.ok(res);
+    }
+
+    /** 연립·다세대 단지 좌표 채우기(Kakao 우선 PNU·도로명 동시 확보, 병렬 + 동일 지번 공유). */
+    @GetMapping("/estate/rh/complex/geocode")
+    public ResponseEntity<Map<String, Object>> geocodeRh(
+            @RequestParam(defaultValue = "500") int limit,
+            @RequestParam(required = false) String sggCd,
+            @RequestParam(defaultValue = "6") int concurrency,
+            @RequestParam(defaultValue = "kakao") String provider) {
+        int size = Math.max(1, Math.min(limit, 2000));
+        Map<String, Object> result = geocodeService.geocodeRhBatch(size, sggCd, concurrency, provider);
+        log.info(">> 연립·다세대 단지 좌표 채우기: {}", result);
+        return ResponseEntity.ok(result);
+    }
+
+    /** 연립·다세대 필지 테두리 채우기(VWorld 연속지적도, 동일 PNU 공유 + 서킷 브레이커). */
+    @GetMapping("/estate/rh/complex/boundary")
+    public ResponseEntity<Map<String, Object>> boundaryRh(
+            @RequestParam(defaultValue = "200") int limit,
+            @RequestParam(required = false) String sggCd,
+            @RequestParam(defaultValue = "1") int concurrency) {
+        int size = Math.max(1, Math.min(limit, 2000));
+        Map<String, Object> result = geocodeService.boundaryRhBatch(size, sggCd, concurrency);
+        log.info(">> 연립·다세대 단지 테두리 채우기: {}", result);
+        return ResponseEntity.ok(result);
+    }
+
+    /** 연립·다세대 필지 테두리 법정동 대량 수집(VWorld pnu:like:{bjd10}, size=1000). */
+    @GetMapping("/estate/rh/complex/boundary/bulk")
+    public ResponseEntity<Map<String, Object>> boundaryRhBulk(
+            @RequestParam(defaultValue = "10") int limit,
+            @RequestParam(defaultValue = "5") int minPnus,
+            @RequestParam(required = false) String sggCd) {
+        int dongs = Math.max(1, Math.min(limit, 50));
+        int min = Math.max(1, minPnus);
+        Map<String, Object> result = geocodeService.boundaryRhBulkBatch(dongs, min, sggCd);
+        log.info(">> 연립·다세대 벌크 테두리 채우기: {}", result);
+        return ResponseEntity.ok(result);
+    }
+
+    /** 연립·다세대 단지 좌표·테두리 진행 상황. */
+    @GetMapping("/estate/rh/complex/stats")
+    public ResponseEntity<Map<String, Object>> statsRh(
+            @RequestParam(required = false) String sggCd) {
+        return ResponseEntity.ok(Map.of(
+                "configured", geocodeService.isOffiConfigured(),
+                "stats", geocodeService.rhStats(sggCd)));
+    }
 }

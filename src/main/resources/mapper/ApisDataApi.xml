@@ -1033,7 +1033,7 @@
         LEFT JOIN public.g_sido d ON d.sido_cd = left(c.sgg_cd, 2)
         WHERE c.boundary IS NULL
           AND c.boundary_source IS NULL
-          AND c.geom IS NOT NULL
+          AND (c.geom IS NOT NULL OR (c.pnu IS NOT NULL AND length(c.pnu) = 19))
         <if test="sggCd != null and sggCd != ''">
           AND c.sgg_cd = #{sggCd}
         </if>
@@ -1085,6 +1085,397 @@
                count(*) FILTER (WHERE geom IS NOT NULL)                         AS with_geom,
                count(*) FILTER (WHERE pnu IS NOT NULL)                          AS with_pnu
         FROM estate.offi_complex
+        <if test="sggCd != null and sggCd != ''">
+            WHERE sgg_cd = #{sggCd}
+        </if>
+    </select>
+
+    <!--
+      ══════════════════ 연립·다세대(빌라) 단지 마스터(estate.rh_complex) ══════════════════
+      연립·다세대 실거래 API 에는 apt_seq · 도로명코드가 없어 (sgg_cd, umd_nm, jibun, mhouse_nm)
+      조합으로 결정적 20자리 키(rh_seq = sgg_cd || '-R' || left(md5(...), 13))를 만든다.
+      표 정의는 sj-lab/db/estate/estate_rh_complex.sql (DDL 은 담당자 실행).
+    -->
+    <insert id="syncRhComplexFromTrade">
+        INSERT INTO estate.rh_complex (
+            rh_seq, sgg_cd, sgg_nm, umd_nm, jibun, mhouse_nm, house_type, build_year, trade_count
+        )
+        SELECT s.sgg_cd || '-R' || left(md5(
+                   s.sgg_cd || '|' || s.umd_key || '|' || s.jibun_key || '|' || s.mhouse_nm
+               ), 13) AS rh_seq,
+               s.sgg_cd,
+               g.sgg_nm,
+               NULLIF(s.umd_key, '')   AS umd_nm,
+               NULLIF(s.jibun_key, '') AS jibun,
+               s.mhouse_nm,
+               s.house_type,
+               s.build_year,
+               s.trade_count
+        FROM (
+            SELECT t.sgg_cd,
+                   coalesce(t.umd_nm, '') AS umd_key,
+                   coalesce(t.jibun, '')  AS jibun_key,
+                   t.mhouse_nm,
+                   max(t.house_type)      AS house_type,
+                   max(t.build_year)      AS build_year,
+                   count(*)::integer      AS trade_count
+            FROM estate.rh_trade t
+            WHERE t.sgg_cd IS NOT NULL AND length(t.sgg_cd) = 5
+              AND t.mhouse_nm IS NOT NULL AND t.mhouse_nm != ''
+            <if test="sggCd != null and sggCd != ''">
+              AND t.sgg_cd = #{sggCd}
+            </if>
+            GROUP BY t.sgg_cd, coalesce(t.umd_nm, ''), coalesce(t.jibun, ''), t.mhouse_nm
+        ) s
+        LEFT JOIN public.g_sgg g ON g.sgg_cd = s.sgg_cd
+        ON CONFLICT (rh_seq) DO UPDATE SET
+            sgg_nm      = COALESCE(EXCLUDED.sgg_nm, estate.rh_complex.sgg_nm),
+            house_type  = COALESCE(EXCLUDED.house_type, estate.rh_complex.house_type),
+            build_year  = COALESCE(EXCLUDED.build_year, estate.rh_complex.build_year),
+            trade_count = EXCLUDED.trade_count,
+            update_at   = now()
+    </insert>
+
+    <insert id="syncRhComplexFromRent">
+        INSERT INTO estate.rh_complex (
+            rh_seq, sgg_cd, sgg_nm, umd_nm, jibun, mhouse_nm, house_type, build_year, rent_count
+        )
+        SELECT s.sgg_cd || '-R' || left(md5(
+                   s.sgg_cd || '|' || s.umd_key || '|' || s.jibun_key || '|' || s.mhouse_nm
+               ), 13) AS rh_seq,
+               s.sgg_cd,
+               g.sgg_nm,
+               NULLIF(s.umd_key, '')   AS umd_nm,
+               NULLIF(s.jibun_key, '') AS jibun,
+               s.mhouse_nm,
+               s.house_type,
+               s.build_year,
+               s.rent_count
+        FROM (
+            SELECT r.sgg_cd,
+                   coalesce(r.umd_nm, '') AS umd_key,
+                   coalesce(r.jibun, '')  AS jibun_key,
+                   r.mhouse_nm,
+                   max(r.house_type)      AS house_type,
+                   max(r.build_year)      AS build_year,
+                   count(*)::integer      AS rent_count
+            FROM estate.rh_rent r
+            WHERE r.sgg_cd IS NOT NULL AND length(r.sgg_cd) = 5
+              AND r.mhouse_nm IS NOT NULL AND r.mhouse_nm != ''
+            <if test="sggCd != null and sggCd != ''">
+              AND r.sgg_cd = #{sggCd}
+            </if>
+            GROUP BY r.sgg_cd, coalesce(r.umd_nm, ''), coalesce(r.jibun, ''), r.mhouse_nm
+        ) s
+        LEFT JOIN public.g_sgg g ON g.sgg_cd = s.sgg_cd
+        ON CONFLICT (rh_seq) DO UPDATE SET
+            sgg_nm     = COALESCE(estate.rh_complex.sgg_nm, EXCLUDED.sgg_nm),
+            house_type = COALESCE(estate.rh_complex.house_type, EXCLUDED.house_type),
+            build_year = COALESCE(estate.rh_complex.build_year, EXCLUDED.build_year),
+            rent_count = EXCLUDED.rent_count,
+            update_at  = now()
+    </insert>
+
+    <select id="selectPendingRhComplexes" resultType="map">
+        SELECT c.rh_seq, c.sgg_cd, c.umd_nm, c.jibun, c.mhouse_nm, c.geocode_tried,
+               d.sido_nm,
+               COALESCE(g.sgg_nm, c.sgg_nm) AS sgg_nm
+        FROM estate.rh_complex c
+        LEFT JOIN public.g_sgg g  ON g.sgg_cd  = c.sgg_cd
+        LEFT JOIN public.g_sido d ON d.sido_cd = left(c.sgg_cd, 2)
+        WHERE c.geocode_status IN ('PENDING', 'FAILED')
+          AND c.geocode_tried &lt; #{maxTries}
+        <if test="sggCd != null and sggCd != ''">
+          AND c.sgg_cd = #{sggCd}
+        </if>
+        ORDER BY c.geocode_tried ASC, (c.trade_count + c.rent_count) DESC
+        LIMIT #{limit}
+    </select>
+
+    <update id="updateRhComplexCoord">
+        UPDATE estate.rh_complex
+           SET lon              = ST_X(ST_Transform(ST_SetSRID(ST_MakePoint(#{x}, #{y}), #{srid}), 4326)),
+               lat              = ST_Y(ST_Transform(ST_SetSRID(ST_MakePoint(#{x}, #{y}), #{srid}), 4326)),
+               geom             = ST_Transform(ST_SetSRID(ST_MakePoint(#{x}, #{y}), #{srid}), 3857),
+               pnu              = COALESCE(#{pnu}, pnu),
+               road_addr        = COALESCE(#{roadAddr}, road_addr),
+               geocode_status   = 'OK',
+               geocode_source   = #{source},
+               geocode_accuracy = #{accuracy},
+               geocode_tried    = geocode_tried + 1,
+               geocode_error    = NULL,
+               geocoded_at      = now(),
+               update_at        = now()
+         WHERE rh_seq = #{rhSeq}
+    </update>
+
+    <update id="propagateRhComplexCoordByJibun">
+        UPDATE estate.rh_complex
+           SET lon              = ST_X(ST_Transform(ST_SetSRID(ST_MakePoint(#{x}, #{y}), #{srid}), 4326)),
+               lat              = ST_Y(ST_Transform(ST_SetSRID(ST_MakePoint(#{x}, #{y}), #{srid}), 4326)),
+               geom             = ST_Transform(ST_SetSRID(ST_MakePoint(#{x}, #{y}), #{srid}), 3857),
+               pnu              = COALESCE(#{pnu}, pnu),
+               road_addr        = COALESCE(#{roadAddr}, road_addr),
+               geocode_status   = 'OK',
+               geocode_source   = #{source},
+               geocode_accuracy = #{accuracy},
+               geocode_tried    = geocode_tried + 1,
+               geocode_error    = NULL,
+               geocoded_at      = now(),
+               update_at        = now()
+         WHERE sgg_cd = #{sggCd}
+           AND umd_nm = #{umdNm}
+           AND jibun  = #{jibun}
+           AND geocode_status IN ('PENDING', 'FAILED')
+    </update>
+
+    <update id="markRhComplexGeocodeFailed">
+        UPDATE estate.rh_complex
+           SET geocode_status = #{status},
+               geocode_tried  = geocode_tried + 1,
+               geocode_error  = left(#{error}, 200),
+               update_at      = now()
+         WHERE rh_seq = #{rhSeq}
+    </update>
+
+    <select id="selectRhComplexesForBoundary" resultType="map">
+        SELECT c.rh_seq, c.sgg_cd, c.umd_nm, c.jibun, c.mhouse_nm, c.pnu,
+               d.sido_nm,
+               COALESCE(g.sgg_nm, c.sgg_nm) AS sgg_nm
+        FROM estate.rh_complex c
+        LEFT JOIN public.g_sgg g  ON g.sgg_cd  = c.sgg_cd
+        LEFT JOIN public.g_sido d ON d.sido_cd = left(c.sgg_cd, 2)
+        WHERE c.boundary IS NULL
+          AND c.boundary_source IS NULL
+          AND (c.geom IS NOT NULL OR (c.pnu IS NOT NULL AND length(c.pnu) = 19))
+        <if test="sggCd != null and sggCd != ''">
+          AND c.sgg_cd = #{sggCd}
+        </if>
+        ORDER BY (c.trade_count + c.rent_count) DESC
+        LIMIT #{limit}
+    </select>
+
+    <update id="updateRhComplexBoundary">
+        <![CDATA[
+        WITH src AS (
+            SELECT ST_CollectionExtract(
+                       ST_MakeValid(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(#{parcelGeoJson}), 4326), 3857)),
+                       3
+                   ) AS g
+        )
+        UPDATE estate.rh_complex c
+           SET pnu             = COALESCE(#{pnu}, c.pnu),
+               boundary        = ST_Multi(s.g),
+               boundary_source = #{source},
+               boundary_at     = now(),
+               update_at       = now()
+          FROM src s
+         WHERE c.rh_seq = #{rhSeq}
+           AND NOT ST_IsEmpty(s.g)
+        ]]>
+    </update>
+
+    <update id="propagateRhComplexBoundaryByPnu">
+        <![CDATA[
+        WITH src AS (
+            SELECT ST_CollectionExtract(
+                       ST_MakeValid(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(#{parcelGeoJson}), 4326), 3857)),
+                       3
+                   ) AS g
+        )
+        UPDATE estate.rh_complex c
+           SET boundary         = ST_Multi(s.g),
+               boundary_source  = #{source},
+               boundary_at      = now(),
+               geom             = COALESCE(c.geom, ST_PointOnSurface(ST_Multi(s.g))),
+               lon              = COALESCE(c.lon, ST_X(ST_Transform(ST_PointOnSurface(ST_Multi(s.g)), 4326))),
+               lat              = COALESCE(c.lat, ST_Y(ST_Transform(ST_PointOnSurface(ST_Multi(s.g)), 4326))),
+               geocode_status   = CASE WHEN c.geom IS NULL THEN 'OK' ELSE c.geocode_status END,
+               geocode_source   = COALESCE(c.geocode_source, #{source}),
+               geocode_accuracy = COALESCE(c.geocode_accuracy, 'PARCEL'),
+               geocode_error    = CASE WHEN c.geom IS NULL THEN NULL ELSE c.geocode_error END,
+               geocoded_at      = COALESCE(c.geocoded_at, now()),
+               update_at        = now()
+          FROM src s
+         WHERE c.pnu = #{pnu}
+           AND c.boundary IS NULL
+           AND NOT ST_IsEmpty(s.g)
+        ]]>
+    </update>
+
+    <update id="markRhComplexBoundarySource">
+        UPDATE estate.rh_complex
+           SET boundary_source = #{source},
+               update_at       = now()
+         WHERE rh_seq = #{rhSeq}
+    </update>
+
+    <update id="markRhComplexBoundarySourceByPnu">
+        UPDATE estate.rh_complex
+           SET boundary_source = CASE WHEN geom IS NOT NULL THEN #{source} ELSE 'DERIVED_MISS' END,
+               pnu             = CASE WHEN geom IS NOT NULL THEN pnu ELSE NULL END,
+               update_at       = now()
+         WHERE pnu = #{pnu}
+           AND boundary IS NULL
+           AND boundary_source IS NULL
+    </update>
+
+    <select id="selectPendingRhBoundaryDongs" resultType="map">
+        SELECT left(pnu, 10) AS bjd10,
+               count(DISTINCT pnu)::integer AS pnu_count,
+               count(*)::integer AS row_count
+        FROM estate.rh_complex
+        WHERE pnu IS NOT NULL
+          AND length(pnu) = 19
+          AND boundary IS NULL
+          AND boundary_source IS NULL
+        <if test="sggCd != null and sggCd != ''">
+          AND sgg_cd = #{sggCd}
+        </if>
+        GROUP BY left(pnu, 10)
+        HAVING count(DISTINCT pnu) &gt;= #{minPnus}
+        ORDER BY count(*) DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectPendingRhPnusByBjd10" resultType="string">
+        SELECT DISTINCT pnu
+        FROM estate.rh_complex
+        WHERE pnu LIKE #{bjd10} || '%'
+          AND length(pnu) = 19
+          AND boundary IS NULL
+          AND boundary_source IS NULL
+    </select>
+
+    <update id="batchUpdateRhComplexBoundaryByPnu">
+        <![CDATA[
+        WITH v(pnu, gj) AS (
+            VALUES
+        ]]>
+        <foreach collection="items" item="it" separator=",">
+            (#{it.pnu}, #{it.geojson})
+        </foreach>
+        <![CDATA[
+        ),
+        src AS (
+            SELECT pnu,
+                   ST_CollectionExtract(
+                       ST_MakeValid(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(gj), 4326), 3857)),
+                       3
+                   ) AS g
+            FROM v
+        )
+        UPDATE estate.rh_complex c
+           SET boundary         = ST_Multi(s.g),
+               boundary_source  = #{source},
+               boundary_at      = now(),
+               geom             = COALESCE(c.geom, ST_PointOnSurface(ST_Multi(s.g))),
+               lon              = COALESCE(c.lon, ST_X(ST_Transform(ST_PointOnSurface(ST_Multi(s.g)), 4326))),
+               lat              = COALESCE(c.lat, ST_Y(ST_Transform(ST_PointOnSurface(ST_Multi(s.g)), 4326))),
+               geocode_status   = CASE WHEN c.geom IS NULL THEN 'OK' ELSE c.geocode_status END,
+               geocode_source   = COALESCE(c.geocode_source, #{source}),
+               geocode_accuracy = COALESCE(c.geocode_accuracy, 'PARCEL'),
+               geocode_error    = CASE WHEN c.geom IS NULL THEN NULL ELSE c.geocode_error END,
+               geocoded_at      = COALESCE(c.geocoded_at, now()),
+               update_at        = now()
+          FROM src s
+         WHERE c.pnu = s.pnu
+           AND c.boundary IS NULL
+           AND NOT ST_IsEmpty(s.g)
+        ]]>
+    </update>
+
+    <update id="markRhComplexBoundarySourceByPnus">
+        UPDATE estate.rh_complex
+           SET boundary_source = CASE WHEN geom IS NOT NULL THEN #{source} ELSE 'DERIVED_MISS' END,
+               pnu             = CASE WHEN geom IS NOT NULL THEN pnu ELSE NULL END,
+               update_at       = now()
+         WHERE pnu IN
+        <foreach collection="pnus" item="p" open="(" separator="," close=")">
+            #{p}
+        </foreach>
+           AND boundary IS NULL
+           AND boundary_source IS NULL
+    </update>
+
+    <!--
+      이미 확보한 19자리 PNU(rh_complex · offi_complex)의 (sgg_cd, umd_nm) → 10자리 법정동코드 매핑과
+      urban 동(public.g_emd) 코드를 이용해, 아직 PNU 가 비어 있는 연립·다세대 행의 19자리 PNU 를 조립한다.
+      이후 VWorld 연속지적도 대량 조회(pnu:like:{bjd10}) 한 번으로 좌표 + 필지 테두리를 동시 확보한다.
+    -->
+    <update id="deriveRhComplexPnuFromKnownDongs">
+        <![CDATA[
+        WITH known_pnu AS (
+            SELECT sgg_cd, umd_nm, left(pnu, 10) AS bjd10
+            FROM estate.rh_complex
+            WHERE pnu IS NOT NULL AND length(pnu) = 19 AND umd_nm IS NOT NULL
+            UNION ALL
+            SELECT sgg_cd, umd_nm, left(pnu, 10) AS bjd10
+            FROM estate.offi_complex
+            WHERE pnu IS NOT NULL AND length(pnu) = 19 AND umd_nm IS NOT NULL
+        ),
+        bjd_from_pnu AS (
+            SELECT sgg_cd, umd_nm, mode() WITHIN GROUP (ORDER BY bjd10) AS bjd10
+            FROM known_pnu
+            GROUP BY sgg_cd, umd_nm
+        ),
+        bjd_from_emd AS (
+            SELECT left(emd_cd, 5) AS sgg_cd, emd_nm AS umd_nm, min(emd_cd) || '00' AS bjd10
+            FROM public.g_emd
+            WHERE length(emd_cd) = 8
+            GROUP BY left(emd_cd, 5), emd_nm
+            HAVING count(*) = 1
+        ),
+        parsed AS (
+            SELECT c.rh_seq,
+                   COALESCE(
+                       p.bjd10,
+                       CASE WHEN c.umd_nm NOT LIKE '% %' AND right(c.umd_nm, 1) <> '리' THEN e.bjd10 ELSE NULL END
+                   ) AS bjd10,
+                   regexp_match(trim(c.jibun), '^(산)?\s*(\d{1,4})(?:-(\d{1,4}))?$') AS m
+            FROM estate.rh_complex c
+            LEFT JOIN bjd_from_pnu p ON p.sgg_cd = c.sgg_cd AND p.umd_nm = c.umd_nm
+            LEFT JOIN bjd_from_emd e ON e.sgg_cd = c.sgg_cd AND e.umd_nm = c.umd_nm
+            WHERE c.pnu IS NULL
+              AND c.jibun IS NOT NULL AND c.jibun <> ''
+              AND c.umd_nm IS NOT NULL AND c.umd_nm <> ''
+        ]]>
+            <if test="sggCd != null and sggCd != ''">
+              AND c.sgg_cd = #{sggCd}
+            </if>
+        <![CDATA[
+        )
+        UPDATE estate.rh_complex c
+           SET pnu = ps.bjd10
+                     || CASE WHEN ps.m[1] IS NOT NULL THEN '2' ELSE '1' END
+                     || lpad(ps.m[2], 4, '0')
+                     || lpad(COALESCE(ps.m[3], '0'), 4, '0'),
+               update_at = now()
+          FROM parsed ps
+         WHERE c.rh_seq = ps.rh_seq
+           AND ps.bjd10 IS NOT NULL
+           AND length(ps.bjd10) = 10
+           AND ps.m IS NOT NULL
+        ]]>
+    </update>
+
+    <select id="selectRhComplexBoundaryCount" resultType="long">
+        SELECT count(*) FILTER (WHERE boundary IS NOT NULL)
+        FROM estate.rh_complex
+        <if test="sggCd != null and sggCd != ''">
+            WHERE sgg_cd = #{sggCd}
+        </if>
+    </select>
+
+    <select id="selectRhComplexGeocodeStats" resultType="map">
+        SELECT count(*)                                                        AS total,
+               count(*) FILTER (WHERE geocode_status = 'OK')                    AS ok,
+               count(*) FILTER (WHERE geocode_status = 'PENDING')               AS pending,
+               count(*) FILTER (WHERE geocode_status = 'FAILED')                AS failed,
+               count(*) FILTER (WHERE geocode_status = 'SKIPPED')               AS skipped,
+               count(*) FILTER (WHERE geom IS NOT NULL)                         AS with_geom,
+               count(*) FILTER (WHERE pnu IS NOT NULL)                          AS with_pnu
+        FROM estate.rh_complex
         <if test="sggCd != null and sggCd != ''">
             WHERE sgg_cd = #{sggCd}
         </if>

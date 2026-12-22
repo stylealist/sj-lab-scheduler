@@ -136,6 +136,57 @@ public interface ApisDataMapper {
     long selectOffiComplexBoundaryCount(@Param("sggCd") String sggCd);
     Map<String, Object> selectOffiComplexGeocodeStats(@Param("sggCd") String sggCd);
 
+    // ── 연립·다세대(빌라) 단지 마스터(estate.rh_complex) — 지도용 좌표·필지 테두리 ──
+    int syncRhComplexFromTrade(@Param("sggCd") String sggCd);
+    int syncRhComplexFromRent(@Param("sggCd") String sggCd);
+    List<Map<String, Object>> selectPendingRhComplexes(
+            @Param("limit") int limit, @Param("sggCd") String sggCd, @Param("maxTries") int maxTries);
+    int updateRhComplexCoord(
+            @Param("rhSeq") String rhSeq,
+            @Param("x") double x,
+            @Param("y") double y,
+            @Param("srid") int srid,
+            @Param("pnu") String pnu,
+            @Param("roadAddr") String roadAddr,
+            @Param("source") String source,
+            @Param("accuracy") String accuracy);
+    int propagateRhComplexCoordByJibun(
+            @Param("sggCd") String sggCd,
+            @Param("umdNm") String umdNm,
+            @Param("jibun") String jibun,
+            @Param("x") double x,
+            @Param("y") double y,
+            @Param("srid") int srid,
+            @Param("pnu") String pnu,
+            @Param("roadAddr") String roadAddr,
+            @Param("source") String source,
+            @Param("accuracy") String accuracy);
+    int markRhComplexGeocodeFailed(
+            @Param("rhSeq") String rhSeq, @Param("status") String status, @Param("error") String error);
+    List<Map<String, Object>> selectRhComplexesForBoundary(
+            @Param("limit") int limit, @Param("sggCd") String sggCd);
+    int updateRhComplexBoundary(
+            @Param("rhSeq") String rhSeq,
+            @Param("pnu") String pnu,
+            @Param("parcelGeoJson") String parcelGeoJson,
+            @Param("source") String source);
+    int propagateRhComplexBoundaryByPnu(
+            @Param("pnu") String pnu,
+            @Param("parcelGeoJson") String parcelGeoJson,
+            @Param("source") String source);
+    int markRhComplexBoundarySource(@Param("rhSeq") String rhSeq, @Param("source") String source);
+    int markRhComplexBoundarySourceByPnu(@Param("pnu") String pnu, @Param("source") String source);
+    List<Map<String, Object>> selectPendingRhBoundaryDongs(
+            @Param("limit") int limit, @Param("minPnus") int minPnus, @Param("sggCd") String sggCd);
+    List<String> selectPendingRhPnusByBjd10(@Param("bjd10") String bjd10);
+    int batchUpdateRhComplexBoundaryByPnu(
+            @Param("items") List<Map<String, String>> items, @Param("source") String source);
+    int markRhComplexBoundarySourceByPnus(
+            @Param("pnus") List<String> pnus, @Param("source") String source);
+    int deriveRhComplexPnuFromKnownDongs(@Param("sggCd") String sggCd);
+    long selectRhComplexBoundaryCount(@Param("sggCd") String sggCd);
+    Map<String, Object> selectRhComplexGeocodeStats(@Param("sggCd") String sggCd);
+
     int insertFcltInfo(@Param("list") List<FcltInfoDto> list);
 
     /**
