@@ -176,9 +176,10 @@ public class EstateGeocodeController {
             @RequestParam(defaultValue = "500") int limit,
             @RequestParam(required = false) String sggCd,
             @RequestParam(defaultValue = "6") int concurrency,
-            @RequestParam(defaultValue = "kakao") String provider) {
+            @RequestParam(defaultValue = "kakao") String provider,
+            @RequestParam(defaultValue = "true") boolean includeStats) {
         int size = Math.max(1, Math.min(limit, 2000));
-        Map<String, Object> result = geocodeService.geocodeRhBatch(size, sggCd, concurrency, provider);
+        Map<String, Object> result = geocodeService.geocodeRhBatch(size, sggCd, concurrency, provider, includeStats);
         log.info(">> 연립·다세대 단지 좌표 채우기: {}", result);
         return ResponseEntity.ok(result);
     }
@@ -188,9 +189,10 @@ public class EstateGeocodeController {
     public ResponseEntity<Map<String, Object>> boundaryRh(
             @RequestParam(defaultValue = "200") int limit,
             @RequestParam(required = false) String sggCd,
-            @RequestParam(defaultValue = "1") int concurrency) {
+            @RequestParam(defaultValue = "1") int concurrency,
+            @RequestParam(defaultValue = "true") boolean includeStats) {
         int size = Math.max(1, Math.min(limit, 2000));
-        Map<String, Object> result = geocodeService.boundaryRhBatch(size, sggCd, concurrency);
+        Map<String, Object> result = geocodeService.boundaryRhBatch(size, sggCd, concurrency, includeStats);
         log.info(">> 연립·다세대 단지 테두리 채우기: {}", result);
         return ResponseEntity.ok(result);
     }
@@ -200,10 +202,11 @@ public class EstateGeocodeController {
     public ResponseEntity<Map<String, Object>> boundaryRhBulk(
             @RequestParam(defaultValue = "10") int limit,
             @RequestParam(defaultValue = "5") int minPnus,
-            @RequestParam(required = false) String sggCd) {
+            @RequestParam(required = false) String sggCd,
+            @RequestParam(defaultValue = "true") boolean includeStats) {
         int dongs = Math.max(1, Math.min(limit, 50));
         int min = Math.max(1, minPnus);
-        Map<String, Object> result = geocodeService.boundaryRhBulkBatch(dongs, min, sggCd);
+        Map<String, Object> result = geocodeService.boundaryRhBulkBatch(dongs, min, sggCd, includeStats);
         log.info(">> 연립·다세대 벌크 테두리 채우기: {}", result);
         return ResponseEntity.ok(result);
     }
@@ -215,5 +218,49 @@ public class EstateGeocodeController {
         return ResponseEntity.ok(Map.of(
                 "configured", geocodeService.isOffiConfigured(),
                 "stats", geocodeService.rhStats(sggCd)));
+    }
+
+    // ── 미확보 좌표 · 바운더리 복구(Kakao 주소/키워드 + VWorld POINT 필지) ───
+
+    @GetMapping("/estate/complex/recover")
+    public ResponseEntity<Map<String, Object>> recoverApt(
+            @RequestParam(defaultValue = "200") int limit,
+            @RequestParam(required = false) String sggCd) {
+        int size = Math.max(1, Math.min(limit, 1000));
+        Map<String, Object> result = geocodeService.recoverAptMissing(size, sggCd);
+        log.info(">> 아파트 미확보 좌표·바운더리 복구: {}", result);
+        return ResponseEntity.ok(result);
+    }
+
+    @GetMapping("/estate/offi/complex/recover")
+    public ResponseEntity<Map<String, Object>> recoverOffi(
+            @RequestParam(defaultValue = "200") int limit,
+            @RequestParam(required = false) String sggCd) {
+        int size = Math.max(1, Math.min(limit, 1000));
+        Map<String, Object> result = geocodeService.recoverOffiMissing(size, sggCd);
+        log.info(">> 오피스텔 미확보 좌표·바운더리 복구: {}", result);
+        return ResponseEntity.ok(result);
+    }
+
+    @GetMapping("/estate/rh/complex/recover-boundary")
+    public ResponseEntity<Map<String, Object>> recoverRhBoundary(
+            @RequestParam(defaultValue = "200") int limit,
+            @RequestParam(required = false) String sggCd,
+            @RequestParam(defaultValue = "true") boolean includeStats) {
+        int size = Math.max(1, Math.min(limit, 1000));
+        Map<String, Object> result = geocodeService.recoverRhPointBoundary(size, sggCd, includeStats);
+        log.info(">> 빌라 좌표기반 바운더리 복구: {}", result);
+        return ResponseEntity.ok(result);
+    }
+
+    @GetMapping("/estate/rh/complex/recover-failed")
+    public ResponseEntity<Map<String, Object>> recoverRhFailed(
+            @RequestParam(defaultValue = "200") int limit,
+            @RequestParam(required = false) String sggCd,
+            @RequestParam(defaultValue = "true") boolean includeStats) {
+        int size = Math.max(1, Math.min(limit, 1000));
+        Map<String, Object> result = geocodeService.recoverRhFailedKeyword(size, sggCd, includeStats);
+        log.info(">> 빌라 실패건 키워드·바운더리 복구: {}", result);
+        return ResponseEntity.ok(result);
     }
 }

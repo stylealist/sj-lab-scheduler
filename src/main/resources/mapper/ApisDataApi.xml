@@ -1033,7 +1033,7 @@
         LEFT JOIN public.g_sido d ON d.sido_cd = left(c.sgg_cd, 2)
         WHERE c.boundary IS NULL
           AND c.boundary_source IS NULL
-          AND (c.geom IS NOT NULL OR (c.pnu IS NOT NULL AND length(c.pnu) = 19))
+          AND c.geom IS NOT NULL
         <if test="sggCd != null and sggCd != ''">
           AND c.sgg_cd = #{sggCd}
         </if>
@@ -1247,7 +1247,7 @@
         LEFT JOIN public.g_sido d ON d.sido_cd = left(c.sgg_cd, 2)
         WHERE c.boundary IS NULL
           AND c.boundary_source IS NULL
-          AND (c.geom IS NOT NULL OR (c.pnu IS NOT NULL AND length(c.pnu) = 19))
+          AND c.geom IS NOT NULL
         <if test="sggCd != null and sggCd != ''">
           AND c.sgg_cd = #{sggCd}
         </if>
@@ -1329,6 +1329,7 @@
           AND length(pnu) = 19
           AND boundary IS NULL
           AND boundary_source IS NULL
+          AND geom IS NOT NULL
         <if test="sggCd != null and sggCd != ''">
           AND sgg_cd = #{sggCd}
         </if>
@@ -1479,6 +1480,71 @@
         <if test="sggCd != null and sggCd != ''">
             WHERE sgg_cd = #{sggCd}
         </if>
+    </select>
+
+    <!-- 미확보 좌표 · 바운더리 복구용 대상 조회 (아파트 · 오피스텔 · 연립다세대) -->
+    <select id="selectAptComplexesForRecovery" resultType="map">
+        SELECT c.apt_seq, c.sgg_cd, c.umd_nm, c.jibun, c.apt_nm,
+               c.road_nm, c.road_nm_bonbun, c.road_nm_bubun,
+               c.pnu, c.lon, c.lat, c.geocode_status, c.boundary_source,
+               d.sido_nm,
+               g.sgg_nm
+        FROM estate.apt_complex c
+        LEFT JOIN public.g_sgg g  ON g.sgg_cd  = c.sgg_cd
+        LEFT JOIN public.g_sido d ON d.sido_cd = left(c.sgg_cd, 2)
+        WHERE c.boundary IS NULL
+          AND (c.boundary_source IS NULL OR c.boundary_source NOT LIKE 'RECOVER_MISS%')
+        <if test="sggCd != null and sggCd != ''">
+          AND c.sgg_cd = #{sggCd}
+        </if>
+        ORDER BY (coalesce(c.trade_count, 0) + coalesce(c.rent_count, 0)) DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectOffiComplexesForRecovery" resultType="map">
+        SELECT c.offi_seq, c.sgg_cd, c.umd_nm, c.jibun, c.offi_nm,
+               c.pnu, c.lon, c.lat, c.geocode_status, c.boundary_source,
+               d.sido_nm,
+               COALESCE(g.sgg_nm, c.sgg_nm) AS sgg_nm
+        FROM estate.offi_complex c
+        LEFT JOIN public.g_sgg g  ON g.sgg_cd  = c.sgg_cd
+        LEFT JOIN public.g_sido d ON d.sido_cd = left(c.sgg_cd, 2)
+        WHERE c.boundary IS NULL
+          AND (c.boundary_source IS NULL OR c.boundary_source != 'RECOVER_MISS')
+        <if test="sggCd != null and sggCd != ''">
+          AND c.sgg_cd = #{sggCd}
+        </if>
+        ORDER BY (coalesce(c.trade_count, 0) + coalesce(c.rent_count, 0)) DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectRhComplexesForPointBoundary" resultType="map">
+        SELECT c.rh_seq, c.sgg_cd, c.umd_nm, c.jibun, c.mhouse_nm,
+               c.pnu, c.lon, c.lat, c.boundary_source
+        FROM estate.rh_complex c
+        WHERE c.geom IS NOT NULL
+          AND c.boundary IS NULL
+          AND (c.boundary_source IS NULL OR c.boundary_source != 'RECOVER_MISS')
+        <if test="sggCd != null and sggCd != ''">
+          AND c.sgg_cd = #{sggCd}
+        </if>
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectFailedRhComplexesForRecovery" resultType="map">
+        SELECT c.rh_seq, c.sgg_cd, c.umd_nm, c.jibun, c.mhouse_nm,
+               d.sido_nm,
+               COALESCE(g.sgg_nm, c.sgg_nm) AS sgg_nm
+        FROM estate.rh_complex c
+        LEFT JOIN public.g_sgg g  ON g.sgg_cd  = c.sgg_cd
+        LEFT JOIN public.g_sido d ON d.sido_cd = left(c.sgg_cd, 2)
+        WHERE c.geom IS NULL
+          AND c.geocode_status = 'FAILED'
+          AND (c.boundary_source IS NULL OR c.boundary_source != 'RECOVER_MISS')
+        <if test="sggCd != null and sggCd != ''">
+          AND c.sgg_cd = #{sggCd}
+        </if>
+        LIMIT #{limit}
     </select>
 
     <select id="insertAptTrades" parameterType="java.util.List" resultType="string">

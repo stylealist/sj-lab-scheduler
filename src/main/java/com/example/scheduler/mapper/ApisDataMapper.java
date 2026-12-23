@@ -187,6 +187,16 @@ public interface ApisDataMapper {
     long selectRhComplexBoundaryCount(@Param("sggCd") String sggCd);
     Map<String, Object> selectRhComplexGeocodeStats(@Param("sggCd") String sggCd);
 
+    // ── 미확보 좌표 · 바운더리 복구(Kakao 키워드 + VWorld POINT 필지 조회) ──
+    List<Map<String, Object>> selectAptComplexesForRecovery(
+            @Param("limit") int limit, @Param("sggCd") String sggCd);
+    List<Map<String, Object>> selectOffiComplexesForRecovery(
+            @Param("limit") int limit, @Param("sggCd") String sggCd);
+    List<Map<String, Object>> selectRhComplexesForPointBoundary(
+            @Param("limit") int limit, @Param("sggCd") String sggCd);
+    List<Map<String, Object>> selectFailedRhComplexesForRecovery(
+            @Param("limit") int limit, @Param("sggCd") String sggCd);
+
     int insertFcltInfo(@Param("list") List<FcltInfoDto> list);
 
     /**

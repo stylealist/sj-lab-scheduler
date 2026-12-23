@@ -343,6 +343,10 @@ public class EstateGeocodeService {
      * 네트워크/HTTP 오류가 연속 5건 이상 발생하면 행을 실패 처리하지 않고 서킷 브레이커로 즉시 중단한다.
      */
     public Map<String, Object> geocodeRhBatch(int limit, String sggCd, int concurrency, String provider) {
+        return geocodeRhBatch(limit, sggCd, concurrency, provider, true);
+    }
+
+    public Map<String, Object> geocodeRhBatch(int limit, String sggCd, int concurrency, String provider, boolean includeStats) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (!isOffiConfigured()) {
             result.put("configured", false);
@@ -462,7 +466,9 @@ public class EstateGeocodeService {
         result.put("failed", failed.get());
         result.put("skipped", skipped.get());
         result.put("quotaExceeded", quotaHit.get());
-        result.put("stats", rhStats(sggCd));
+        if (includeStats) {
+            result.put("stats", rhStats(sggCd));
+        }
         return result;
     }
 
@@ -473,6 +479,10 @@ public class EstateGeocodeService {
      * VWorld 연결 끊김·오류가 연속 5회 발생하면 즉시 서킷 브레이커로 중단한다.
      */
     public Map<String, Object> boundaryRhBatch(int limit, String sggCd, int concurrency) {
+        return boundaryRhBatch(limit, sggCd, concurrency, true);
+    }
+
+    public Map<String, Object> boundaryRhBatch(int limit, String sggCd, int concurrency, boolean includeStats) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (vworldKey == null || vworldKey.isBlank()) {
             result.put("configured", false);
@@ -581,7 +591,9 @@ public class EstateGeocodeService {
         result.put("sharedOk", sharedOk.get());
         result.put("missed", missed.get());
         result.put("quotaExceeded", quotaHit.get());
-        result.put("stats", rhStats(sggCd));
+        if (includeStats) {
+            result.put("stats", rhStats(sggCd));
+        }
         return result;
     }
 
@@ -594,6 +606,10 @@ public class EstateGeocodeService {
      * 항상 최소 HTTP 호출을 보장한다.
      */
     public Map<String, Object> boundaryRhBulkBatch(int dongsLimit, int minPnus, String sggCd) {
+        return boundaryRhBulkBatch(dongsLimit, minPnus, sggCd, true);
+    }
+
+    public Map<String, Object> boundaryRhBulkBatch(int dongsLimit, int minPnus, String sggCd, boolean includeStats) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (vworldKey == null || vworldKey.isBlank()) {
             result.put("configured", false);
@@ -695,7 +711,9 @@ public class EstateGeocodeService {
         result.put("ok", ok);
         result.put("missed", missed);
         result.put("quotaExceeded", quotaExceeded);
-        result.put("stats", rhStats(sggCd));
+        if (includeStats) {
+            result.put("stats", rhStats(sggCd));
+        }
         return result;
     }
 
@@ -1787,6 +1805,362 @@ public class EstateGeocodeService {
         }
         String one = pickGeometry(body);
         return one;
+    }
+
+    /** 경위도 점(lon, lat)을 포함하는 연속지적도 필지(PNU + 폴리곤 GeoJSON)를 조회한다. */
+    private Map<String, String> fetchParcelByPoint(double lon, double lat) throws Exception {
+        if (lon == 0 || lat == 0 || vworldKey == null || vworldKey.isBlank()) {
+            return null;
+        }
+        String url = VWORLD_DATA_URL
+                + "?service=data&request=GetFeature&data=" + LAYER_PARCEL + "&format=json&size=1"
+                + "&crs=EPSG:4326&geometry=true&attribute=true"
+                + "&geomFilter=" + enc(String.format(java.util.Locale.US, "POINT(%.7f %.7f)", lon, lat))
+                + "&domain=" + enc(vworldDomain)
+                + "&key=" + enc(vworldKey);
+
+        String body = call(url);
+        if (body.contains("QUOTA") || body.contains("OVER_LIMIT")) {
+            throw new QuotaExceededException();
+        }
+        List<Map<String, String>> parcels = pickParcels(body);
+        if (parcels.isEmpty()) {
+            return null;
+        }
+        return parcels.get(0);
+    }
+
+    /**
+     * 아파트 미확보(FAILED/SKIPPED/NO_PNU) 좌표·바운더리 복구.
+     * Kakao 도로명 → 지번 → 키워드(단지명)로 좌표를 확보한 뒤, VWorld PNU 또는 POINT(lon lat) 공간 조회로 필지 경계를 채운다.
+     */
+    public Map<String, Object> recoverAptMissing(int limit, String sggCd) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        List<Map<String, Object>> targets = mapper.selectAptComplexesForRecovery(limit, sggCd);
+        int coordOk = 0;
+        int bndOk = 0;
+        int missed = 0;
+        int consecutiveErrors = 0;
+        boolean quotaExceeded = false;
+
+        for (Map<String, Object> row : targets) {
+            String aptSeq = str(row.get("apt_seq"));
+            try {
+                double lon = asDouble(row.get("lon"));
+                double lat = asDouble(row.get("lat"));
+                String pnu = str(row.get("pnu"));
+
+                if ((lon == 0 || lat == 0) && kakaoKey != null && !kakaoKey.isBlank()) {
+                    String sidoNm = str(row.get("sido_nm"));
+                    String sggNm = str(row.get("sgg_nm"));
+                    String umdNm = str(row.get("umd_nm"));
+                    String jibun = str(row.get("jibun"));
+                    String roadNm = str(row.get("road_nm"));
+                    String buldNo = buildingNumberOf(row);
+                    String aptNm = str(row.get("apt_nm"));
+
+                    OffiGeoResult geo = null;
+                    if (!roadNm.isBlank() && !buldNo.isBlank()) {
+                        String q = (sidoNm + " " + sggNm + " " + roadNm + " " + buldNo).replaceAll("\\s+", " ").trim();
+                        geo = geocodeOffiByKakaoAddress(q);
+                    }
+                    if (geo == null && !umdNm.isBlank() && !jibun.isBlank() && !jibun.contains("가")) {
+                        String q = (sidoNm + " " + sggNm + " " + umdNm + " " + jibun).replaceAll("\\s+", " ").trim();
+                        geo = geocodeOffiByKakaoAddress(q);
+                    }
+                    if (geo == null && !aptNm.isBlank()) {
+                        String q = (sidoNm + " " + sggNm + " " + umdNm + " " + aptNm).replaceAll("\\s+", " ").trim();
+                        geo = geocodeOffiByKakaoKeyword(q, sggNm, umdNm);
+                    }
+                    if (geo != null) {
+                        lon = geo.x;
+                        lat = geo.y;
+                        if (geo.pnu != null && geo.pnu.length() == 19) {
+                            pnu = geo.pnu;
+                        }
+                        mapper.updateComplexCoord(aptSeq, lon, lat, SRID_VWORLD, geo.source, geo.accuracy);
+                        coordOk++;
+                    }
+                }
+
+                if (lon != 0 && lat != 0) {
+                    String geom = null;
+                    if (pnu.length() == 19) {
+                        geom = fetchParcelGeoJson(pnu);
+                    }
+                    if (geom == null) {
+                        Map<String, String> pt = fetchParcelByPoint(lon, lat);
+                        if (pt != null) {
+                            geom = pt.get("geom");
+                            if (pnu.length() != 19 && pt.get("pnu") != null && pt.get("pnu").length() == 19) {
+                                pnu = pt.get("pnu");
+                            }
+                        }
+                    }
+                    if (geom != null && mapper.updateComplexBoundary(
+                            aptSeq, pnu.isBlank() ? null : pnu, List.of(geom), "VWORLD_PT" + SITE_VER) > 0) {
+                        bndOk++;
+                        consecutiveErrors = 0;
+                        sleep(delayMs);
+                        continue;
+                    }
+                }
+                mapper.markComplexBoundarySource(aptSeq, "RECOVER_MISS" + SITE_VER);
+                missed++;
+                consecutiveErrors = 0;
+            } catch (QuotaExceededException e) {
+                quotaExceeded = true;
+                break;
+            } catch (Exception e) {
+                consecutiveErrors++;
+                log.warn("아파트 복구 오류 {}: {}", aptSeq, e.getClass().getSimpleName());
+                if (consecutiveErrors >= 5) {
+                    quotaExceeded = true;
+                    break;
+                }
+            }
+            sleep(delayMs);
+        }
+
+        result.put("picked", targets.size());
+        result.put("coordOk", coordOk);
+        result.put("bndOk", bndOk);
+        result.put("missed", missed);
+        result.put("quotaExceeded", quotaExceeded);
+        result.put("stats", stats(sggCd));
+        return result;
+    }
+
+    /** 오피스텔 미확보(NO_PNU + FAILED) 좌표·바운더리 복구. */
+    public Map<String, Object> recoverOffiMissing(int limit, String sggCd) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        List<Map<String, Object>> targets = mapper.selectOffiComplexesForRecovery(limit, sggCd);
+        int coordOk = 0;
+        int bndOk = 0;
+        int missed = 0;
+        int consecutiveErrors = 0;
+        boolean quotaExceeded = false;
+
+        for (Map<String, Object> row : targets) {
+            String offiSeq = str(row.get("offi_seq"));
+            try {
+                double lon = asDouble(row.get("lon"));
+                double lat = asDouble(row.get("lat"));
+                String pnu = str(row.get("pnu"));
+
+                if ((lon == 0 || lat == 0) && kakaoKey != null && !kakaoKey.isBlank()) {
+                    String sidoNm = str(row.get("sido_nm"));
+                    String sggNm = str(row.get("sgg_nm"));
+                    String umdNm = str(row.get("umd_nm"));
+                    String jibun = str(row.get("jibun"));
+                    String offiNm = str(row.get("offi_nm"));
+                    OffiGeoResult geo = null;
+                    if (!umdNm.isBlank() && !jibun.isBlank()) {
+                        String q = (sidoNm + " " + sggNm + " " + umdNm + " " + jibun).replaceAll("\\s+", " ").trim();
+                        geo = geocodeOffiByKakaoAddress(q);
+                    }
+                    if (geo == null && !offiNm.isBlank()) {
+                        String q = (sidoNm + " " + sggNm + " " + umdNm + " " + offiNm).replaceAll("\\s+", " ").trim();
+                        geo = geocodeOffiByKakaoKeyword(q, sggNm, umdNm);
+                    }
+                    if (geo == null && !offiNm.isBlank()) {
+                        String q = (sggNm + " " + offiNm).replaceAll("\\s+", " ").trim();
+                        geo = geocodeOffiByKakaoKeyword(q, sggNm, umdNm);
+                    }
+                    if (geo != null) {
+                        lon = geo.x;
+                        lat = geo.y;
+                        if (geo.pnu != null && geo.pnu.length() == 19) {
+                            pnu = geo.pnu;
+                        }
+                        mapper.updateOffiComplexCoord(
+                                offiSeq, lon, lat, SRID_VWORLD, pnu.isBlank() ? null : pnu,
+                                geo.roadAddr, geo.source, geo.accuracy);
+                        coordOk++;
+                    }
+                }
+
+                if (lon != 0 && lat != 0) {
+                    String geom = null;
+                    if (pnu.length() == 19) {
+                        geom = fetchParcelGeoJson(pnu);
+                    }
+                    if (geom == null) {
+                        Map<String, String> pt = fetchParcelByPoint(lon, lat);
+                        if (pt != null) {
+                            geom = pt.get("geom");
+                            if (pnu.length() != 19 && pt.get("pnu") != null && pt.get("pnu").length() == 19) {
+                                pnu = pt.get("pnu");
+                            }
+                        }
+                    }
+                    if (geom != null && mapper.updateOffiComplexBoundary(
+                            offiSeq, pnu.isBlank() ? null : pnu, geom, "VWORLD_PT") > 0) {
+                        bndOk++;
+                        consecutiveErrors = 0;
+                        sleep(delayMs);
+                        continue;
+                    }
+                }
+                mapper.markOffiComplexBoundarySource(offiSeq, "RECOVER_MISS");
+                missed++;
+                consecutiveErrors = 0;
+            } catch (QuotaExceededException e) {
+                quotaExceeded = true;
+                break;
+            } catch (Exception e) {
+                consecutiveErrors++;
+                log.warn("오피스텔 복구 오류 {}: {}", offiSeq, e.getClass().getSimpleName());
+                if (consecutiveErrors >= 5) {
+                    quotaExceeded = true;
+                    break;
+                }
+            }
+            sleep(delayMs);
+        }
+
+        result.put("picked", targets.size());
+        result.put("coordOk", coordOk);
+        result.put("bndOk", bndOk);
+        result.put("missed", missed);
+        result.put("quotaExceeded", quotaExceeded);
+        result.put("stats", offiStats(sggCd));
+        return result;
+    }
+
+    /** 빌라(rh_complex) 중 좌표는 있지만 바운더리가 없는 행을 VWorld POINT(lon lat) 로 복구한다. */
+    public Map<String, Object> recoverRhPointBoundary(int limit, String sggCd) {
+        return recoverRhPointBoundary(limit, sggCd, true);
+    }
+
+    public Map<String, Object> recoverRhPointBoundary(int limit, String sggCd, boolean includeStats) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        List<Map<String, Object>> targets = mapper.selectRhComplexesForPointBoundary(limit, sggCd);
+        int ok = 0;
+        int propagated = 0;
+        int missed = 0;
+        int consecutiveErrors = 0;
+        boolean quotaExceeded = false;
+
+        for (Map<String, Object> row : targets) {
+            String rhSeq = str(row.get("rh_seq"));
+            try {
+                double lon = asDouble(row.get("lon"));
+                double lat = asDouble(row.get("lat"));
+                String pnu = str(row.get("pnu"));
+                Map<String, String> pt = fetchParcelByPoint(lon, lat);
+                if (pt != null && pt.get("geom") != null) {
+                    String foundPnu = pt.get("pnu");
+                    String usePnu = (foundPnu != null && foundPnu.length() == 19) ? foundPnu : (pnu.length() == 19 ? pnu : null);
+                    int upd = mapper.updateRhComplexBoundary(rhSeq, usePnu, pt.get("geom"), "VWORLD_PT");
+                    if (upd > 0) {
+                        ok++;
+                        if (usePnu != null) {
+                            propagated += mapper.propagateRhComplexBoundaryByPnu(usePnu, pt.get("geom"), "VWORLD_PT");
+                        }
+                        consecutiveErrors = 0;
+                        sleep(delayMs);
+                        continue;
+                    }
+                }
+                mapper.markRhComplexBoundarySource(rhSeq, "RECOVER_MISS");
+                missed++;
+                consecutiveErrors = 0;
+            } catch (QuotaExceededException e) {
+                quotaExceeded = true;
+                break;
+            } catch (Exception e) {
+                consecutiveErrors++;
+                log.warn("빌라 POINT 바운더리 복구 오류 {}: {}", rhSeq, e.getClass().getSimpleName());
+                if (consecutiveErrors >= 5) {
+                    quotaExceeded = true;
+                    break;
+                }
+            }
+            sleep(delayMs);
+        }
+
+        result.put("picked", targets.size());
+        result.put("ok", ok);
+        result.put("propagated", propagated);
+        result.put("missed", missed);
+        result.put("quotaExceeded", quotaExceeded);
+        if (includeStats) {
+            result.put("stats", rhStats(sggCd));
+        }
+        return result;
+    }
+
+    /** 빌라(rh_complex) FAILED 행에 대해 Kakao 키워드(시군구+빌라명) + VWorld POINT 바운더리를 재시도한다. */
+    public Map<String, Object> recoverRhFailedKeyword(int limit, String sggCd) {
+        return recoverRhFailedKeyword(limit, sggCd, true);
+    }
+
+    public Map<String, Object> recoverRhFailedKeyword(int limit, String sggCd, boolean includeStats) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        List<Map<String, Object>> targets = mapper.selectFailedRhComplexesForRecovery(limit, sggCd);
+        int coordOk = 0;
+        int bndOk = 0;
+        int missed = 0;
+        int consecutiveErrors = 0;
+        boolean quotaExceeded = false;
+
+        for (Map<String, Object> row : targets) {
+            String rhSeq = str(row.get("rh_seq"));
+            try {
+                String sggNm = str(row.get("sgg_nm"));
+                String umdNm = str(row.get("umd_nm"));
+                String mhouseNm = str(row.get("mhouse_nm"));
+                OffiGeoResult geo = null;
+                if (!mhouseNm.isBlank() && kakaoKey != null && !kakaoKey.isBlank()) {
+                    String q = (sggNm + " " + umdNm + " " + mhouseNm).replaceAll("\\s+", " ").trim();
+                    geo = geocodeOffiByKakaoKeyword(q, sggNm, umdNm);
+                    if (geo == null) {
+                        String q2 = (sggNm + " " + mhouseNm).replaceAll("\\s+", " ").trim();
+                        geo = geocodeOffiByKakaoKeyword(q2, sggNm, umdNm);
+                    }
+                }
+                if (geo != null) {
+                    mapper.updateRhComplexCoord(
+                            rhSeq, geo.x, geo.y, SRID_VWORLD, geo.pnu, geo.roadAddr, geo.source, geo.accuracy);
+                    coordOk++;
+                    Map<String, String> pt = fetchParcelByPoint(geo.x, geo.y);
+                    if (pt != null && pt.get("geom") != null) {
+                        String pnu = pt.get("pnu") != null && pt.get("pnu").length() == 19 ? pt.get("pnu") : geo.pnu;
+                        if (mapper.updateRhComplexBoundary(rhSeq, pnu, pt.get("geom"), "VWORLD_PT") > 0) {
+                            bndOk++;
+                        }
+                    } else {
+                        mapper.markRhComplexBoundarySource(rhSeq, "RECOVER_MISS");
+                    }
+                    consecutiveErrors = 0;
+                } else {
+                    mapper.markRhComplexBoundarySource(rhSeq, "RECOVER_MISS");
+                    missed++;
+                    consecutiveErrors = 0;
+                }
+            } catch (QuotaExceededException e) {
+                quotaExceeded = true;
+                break;
+            } catch (Exception e) {
+                consecutiveErrors++;
+                if (consecutiveErrors >= 5) {
+                    quotaExceeded = true;
+                    break;
+                }
+            }
+            sleep(delayMs);
+        }
+
+        result.put("picked", targets.size());
+        result.put("coordOk", coordOk);
+        result.put("bndOk", bndOk);
+        result.put("missed", missed);
+        result.put("quotaExceeded", quotaExceeded);
+        if (includeStats) {
+            result.put("stats", rhStats(sggCd));
+        }
+        return result;
     }
 
     /** 응답 안의 모든 {@code "geometry"} 덩어리를 차례로 꺼낸다. */
