@@ -225,6 +225,9 @@ public interface ApisDataMapper {
     List<String> insertLibraryInfo(@Param("list") List<LibraryInfoDto> list);
 
     List<String> insertMarketInfo(@Param("list") List<MarketInfoDto> list);
+
+    /** 대규모·준대규모점포(대형마트·백화점·복합쇼핑몰·SSM) 적재. 관리번호(mng_no) 기준 UPSERT. */
+    List<String> insertMartInfo(@Param("list") List<MartInfoDto> list);
     void insertFcltInfoGeoJson();
     void createFcltInfoView();
 }

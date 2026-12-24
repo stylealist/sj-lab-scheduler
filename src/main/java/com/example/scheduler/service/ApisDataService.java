@@ -37,4 +37,7 @@ public interface ApisDataService {
     /** 전통시장 적재 — 부동산 지도의 생활·편의 묶음이 읽는다. */
     int insertMarketInfo(List<Map<String,Object>> item) throws Exception;
 
+    /** 대규모·준대규모점포(대형마트·백화점·복합쇼핑몰·SSM) 적재 — 부동산 지도의 생활·편의 묶음이 읽는다. */
+    int insertMartInfo(List<Map<String,Object>> item) throws Exception;
+
 }

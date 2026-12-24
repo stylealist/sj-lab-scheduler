@@ -2372,6 +2372,100 @@
         RETURNING case when xmax = 0 then 'new' else 'upd' end
     </select>
 
+    <!--
+      전국 대규모·준대규모점포 적재 (행정안전부_생활_대규모점포 조회서비스).
+      * 기본키는 원천 인허가 관리번호(mng_no)다.
+      * 원천 좌표(tm_x, tm_y)는 EPSG:5174(Bessel 중부원점 TM)이며, 비어 있는 행은 수집 시 Kakao 지오코딩으로
+        채워 넣은 WGS84(lon, lat)을 사용한다. 둘 다 EPSG:3857 geom · WGS84 lon/lat 으로 통일 저장한다.
+    -->
+    <select id="insertMartInfo" parameterType="java.util.List" resultType="string">
+        WITH raw_v AS (
+            SELECT
+                v.mng_no, v.bplc_nm, v.stor_se_nm, v.bzstat_se_nm,
+                v.sals_stts_cd, v.sals_stts_nm, v.dtl_sals_stts_nm,
+                v.lctn_area, v.rdnmadr, v.lnmadr, v.phone_number, v.lcpmt_ymd,
+                v.tm_x, v.tm_y, v.lat, v.lon, v.raw, v.reference_date,
+                CASE
+                    WHEN v.lon IS NOT NULL AND v.lat IS NOT NULL
+                         AND v.lon BETWEEN 124 AND 132 AND v.lat BETWEEN 32 AND 40
+                    THEN ST_Transform(ST_SetSRID(ST_MakePoint(v.lon, v.lat), 4326), 3857)
+                    WHEN v.tm_x IS NOT NULL AND v.tm_y IS NOT NULL
+                         AND v.tm_x BETWEEN 50000 AND 700000 AND v.tm_y BETWEEN 50000 AND 700000
+                    THEN ST_Transform(ST_SetSRID(ST_MakePoint(v.tm_x, v.tm_y), 5174), 3857)
+                    ELSE NULL
+                END AS geom3857
+            FROM (
+                VALUES
+                <foreach collection="list" item="i" separator=",">
+                    (
+                        #{i.mngNo},
+                        #{i.bplcNm},
+                        #{i.storSeNm},
+                        #{i.bzstatSeNm},
+                        #{i.salsSttsCd},
+                        #{i.salsSttsNm},
+                        #{i.dtlSalsSttsNm},
+                        CAST(#{i.lctnArea} AS double precision),
+                        #{i.rdnmadr},
+                        #{i.lnmadr},
+                        #{i.phoneNumber},
+                        #{i.lcpmtYmd},
+                        CAST(#{i.tmX} AS double precision),
+                        CAST(#{i.tmY} AS double precision),
+                        CAST(#{i.lat} AS double precision),
+                        CAST(#{i.lon} AS double precision),
+                        CAST(#{i.rawJson} AS jsonb),
+                        CAST(#{i.referenceDate} AS date)
+                    )
+                </foreach>
+            ) AS v(
+                mng_no, bplc_nm, stor_se_nm, bzstat_se_nm,
+                sals_stts_cd, sals_stts_nm, dtl_sals_stts_nm,
+                lctn_area, rdnmadr, lnmadr, phone_number, lcpmt_ymd,
+                tm_x, tm_y, lat, lon, raw, reference_date
+            )
+        )
+        INSERT INTO map.mart (
+            mng_no, bplc_nm, stor_se_nm, bzstat_se_nm,
+            sals_stts_cd, sals_stts_nm, dtl_sals_stts_nm,
+            lctn_area, rdnmadr, lnmadr, phone_number, lcpmt_ymd,
+            tm_x, tm_y, lat, lon, geom,
+            raw, reference_date, collected_on, created_at, updated_at
+        )
+        SELECT
+            r.mng_no, r.bplc_nm, r.stor_se_nm, r.bzstat_se_nm,
+            r.sals_stts_cd, r.sals_stts_nm, r.dtl_sals_stts_nm,
+            r.lctn_area, r.rdnmadr, r.lnmadr, r.phone_number, r.lcpmt_ymd,
+            r.tm_x, r.tm_y,
+            COALESCE(r.lat, CASE WHEN r.geom3857 IS NOT NULL THEN ST_Y(ST_Transform(r.geom3857, 4326)) END),
+            COALESCE(r.lon, CASE WHEN r.geom3857 IS NOT NULL THEN ST_X(ST_Transform(r.geom3857, 4326)) END),
+            r.geom3857,
+            r.raw, r.reference_date, CURRENT_DATE, now(), now()
+        FROM raw_v r
+        ON CONFLICT (mng_no) DO UPDATE SET
+            bplc_nm          = coalesce(EXCLUDED.bplc_nm,          map.mart.bplc_nm),
+            stor_se_nm       = coalesce(EXCLUDED.stor_se_nm,       map.mart.stor_se_nm),
+            bzstat_se_nm     = coalesce(EXCLUDED.bzstat_se_nm,     map.mart.bzstat_se_nm),
+            sals_stts_cd     = coalesce(EXCLUDED.sals_stts_cd,     map.mart.sals_stts_cd),
+            sals_stts_nm     = coalesce(EXCLUDED.sals_stts_nm,     map.mart.sals_stts_nm),
+            dtl_sals_stts_nm = coalesce(EXCLUDED.dtl_sals_stts_nm, map.mart.dtl_sals_stts_nm),
+            lctn_area        = coalesce(EXCLUDED.lctn_area,        map.mart.lctn_area),
+            rdnmadr          = coalesce(EXCLUDED.rdnmadr,          map.mart.rdnmadr),
+            lnmadr           = coalesce(EXCLUDED.lnmadr,           map.mart.lnmadr),
+            phone_number     = coalesce(EXCLUDED.phone_number,     map.mart.phone_number),
+            lcpmt_ymd        = coalesce(EXCLUDED.lcpmt_ymd,        map.mart.lcpmt_ymd),
+            tm_x             = coalesce(EXCLUDED.tm_x,             map.mart.tm_x),
+            tm_y             = coalesce(EXCLUDED.tm_y,             map.mart.tm_y),
+            lat              = coalesce(EXCLUDED.lat,              map.mart.lat),
+            lon              = coalesce(EXCLUDED.lon,              map.mart.lon),
+            geom             = coalesce(EXCLUDED.geom,             map.mart.geom),
+            raw              = coalesce(EXCLUDED.raw,              map.mart.raw),
+            reference_date   = coalesce(EXCLUDED.reference_date,   map.mart.reference_date),
+            collected_on     = CURRENT_DATE,
+            updated_at       = now()
+        RETURNING case when xmax = 0 then 'new' else 'upd' end
+    </select>
+
     <insert id="insertFcltInfo" parameterType="java.util.List">
         INSERT INTO map.facility_info (
         fclt_sn,

@@ -3,15 +3,23 @@ import com.example.scheduler.dto.*;
 import com.example.scheduler.mapper.ApisDataMapper;
 import com.example.scheduler.service.ApisDataService;
 import com.example.scheduler.util.DataTypeUtil;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cglib.core.Local;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import static com.example.scheduler.util.DataTypeUtil.*;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -23,6 +31,9 @@ import java.util.stream.Collectors;
 public class ApisDataServiceImpl implements ApisDataService {
     private final ApisDataMapper mapper;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Value("${apikey.kakao:}")
+    private String kakaoApiKey;
 
 
     @Override
@@ -1328,6 +1339,173 @@ public class ApisDataServiceImpl implements ApisDataService {
         }
         log.info("전통시장 적재 완료: 새로 들어온 곳 {}곳 · 이미 있던 곳 {}곳", added, updated);
         return added;
+    }
+
+    /**
+     * 전국 대규모·준대규모점포(대형마트·백화점·복합쇼핑몰·SSM) 적재.
+     *
+     * <p>원천 좌표(EPSG:5174)가 비어 있는 행은 Kakao 주소/키워드 지오코딩으로 WGS84 좌표를 보완한다.
+     */
+    @Override
+    @Transactional
+    public int insertMartInfo(List<Map<String, Object>> item) throws Exception {
+        if (item == null || item.isEmpty()) return 0;
+
+        List<MartInfoDto> rows = mapToMartInfoDtos(item);
+        warnIfNothingMapped("대규모점포", item, rows.size());
+        rows = DataTypeUtil.dedupeBy(rows, MartInfoDto::getMngNo);
+        if (rows.isEmpty()) return 0;
+
+        int geoOk = fillMissingMartCoordsByKakao(rows);
+        log.info(">> 대규모점포 저장 시작: 총 {}건 (중복 제거 후, Kakao 좌표 보완 {}건)", rows.size(), geoOk);
+
+        final int batchSize = 300;
+        int added = 0, updated = 0;
+        for (int i = 0; i < rows.size(); i += batchSize) {
+            List<MartInfoDto> chunk = rows.subList(i, Math.min(i + batchSize, rows.size()));
+            for (String mark : mapper.insertMartInfo(chunk)) {
+                if ("new".equals(mark)) added++; else updated++;
+            }
+        }
+        log.info("대규모점포 적재 완료: 새로 들어온 곳 {}곳 · 이미 있던 곳 {}곳", added, updated);
+        return added;
+    }
+
+    /** 원천 응답 → 대규모점포 DTO. */
+    private List<MartInfoDto> mapToMartInfoDtos(List<Map<String, Object>> list) {
+        if (list == null || list.isEmpty()) return Collections.emptyList();
+
+        return list.stream().map(m -> {
+            MartInfoDto dto = new MartInfoDto();
+            dto.setMngNo(toStr(first(m, "MNG_NO", "mngNo")));
+            dto.setBplcNm(toStr(first(m, "BPLC_NM", "bplcNm")));
+            dto.setStorSeNm(toStr(first(m, "STOR_SE_NM", "storSeNm")));
+            dto.setBzstatSeNm(toStr(first(m, "BZSTAT_SE_NM", "bzstatSeNm")));
+            dto.setSalsSttsCd(toStr(first(m, "SALS_STTS_CD", "salsSttsCd")));
+            dto.setSalsSttsNm(toStr(first(m, "SALS_STTS_NM", "salsSttsNm")));
+            dto.setDtlSalsSttsNm(toStr(first(m, "DTL_SALS_STTS_NM", "dtlSalsSttsNm")));
+
+            dto.setLctnArea(toDouble(first(m, "LCTN_AREA", "lctnArea")));
+            dto.setRdnmadr(toStr(first(m, "ROAD_NM_ADDR", "roadNmAddr")));
+            dto.setLnmadr(toStr(first(m, "LOTNO_ADDR", "lotnoAddr")));
+            dto.setPhoneNumber(toStr(first(m, "TELNO", "telno")));
+            dto.setLcpmtYmd(toStr(first(m, "LCPMT_YMD", "lcpmtYmd")));
+
+            dto.setTmX(toDouble(first(m, "CRD_INFO_X", "crdInfoX")));
+            dto.setTmY(toDouble(first(m, "CRD_INFO_Y", "crdInfoY")));
+
+            String upd = toStr(first(m, "LAST_MDFCN_PNT", "DAT_UPDT_PNT", "lastMdfcnPnt", "datUpdtPnt"));
+            if (upd != null && upd.length() >= 10) {
+                dto.setReferenceDate(dateText(upd.substring(0, 10)));
+            }
+
+            try {
+                dto.setRawJson(objectMapper.writeValueAsString(m));
+            } catch (Exception e) {
+                dto.setRawJson(null);
+            }
+            return dto;
+        })
+        .filter(d -> d.getMngNo() != null && !d.getMngNo().isBlank()
+                && d.getBplcNm() != null && !d.getBplcNm().isBlank())
+        .collect(Collectors.toList());
+    }
+
+    /** 원천 TM 좌표가 비어 있는 대규모점포를 Kakao 주소/키워드 API로 보완한다(연속 5회 오류 시 차단). */
+    private int fillMissingMartCoordsByKakao(List<MartInfoDto> rows) {
+        if (kakaoApiKey == null || kakaoApiKey.isBlank()) return 0;
+        int ok = 0;
+        int consecErrors = 0;
+        for (MartInfoDto d : rows) {
+            boolean hasTm = d.getTmX() != null && d.getTmY() != null
+                    && d.getTmX() >= 50000 && d.getTmX() <= 700000
+                    && d.getTmY() >= 50000 && d.getTmY() <= 700000;
+            if (hasTm || (d.getLon() != null && d.getLat() != null)) continue;
+
+            try {
+                double[] xy = resolveMartCoordByKakao(d);
+                consecErrors = 0;
+                if (xy != null) {
+                    d.setLon(xy[0]);
+                    d.setLat(xy[1]);
+                    ok++;
+                }
+                Thread.sleep(30L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (Exception e) {
+                if (++consecErrors >= 5) {
+                    log.warn("대규모점포 Kakao 좌표 보완 연속 오류(5회)로 중단: {}", e.getClass().getSimpleName());
+                    break;
+                }
+            }
+        }
+        return ok;
+    }
+
+    private double[] resolveMartCoordByKakao(MartInfoDto d) throws Exception {
+        // 1) 도로명주소 (원문 → 상세호수·괄호 제거본)
+        if (d.getRdnmadr() != null && !d.getRdnmadr().isBlank()) {
+            String road = d.getRdnmadr().trim();
+            double[] xy = kakaoSearchCoord("address", road);
+            if (xy != null) return xy;
+            String clean = road.replaceAll("\\([^)]*\\)", "").replaceAll(",.*$", "").trim();
+            if (!clean.isBlank() && !clean.equals(road)) {
+                xy = kakaoSearchCoord("address", clean);
+                if (xy != null) return xy;
+            }
+        }
+        // 2) 지번주소
+        if (d.getLnmadr() != null && !d.getLnmadr().isBlank()) {
+            double[] xy = kakaoSearchCoord("address", d.getLnmadr().trim());
+            if (xy != null) return xy;
+        }
+        // 3) 사업장명 키워드 (주소 앞 2어절 + 사업장명)
+        String regionPrefix = "";
+        String addr = (d.getRdnmadr() != null && !d.getRdnmadr().isBlank()) ? d.getRdnmadr() : d.getLnmadr();
+        if (addr != null && !addr.isBlank()) {
+            String[] parts = addr.trim().split("\\s+");
+            if (parts.length >= 2) regionPrefix = parts[0] + " " + parts[1] + " ";
+            else if (parts.length == 1) regionPrefix = parts[0] + " ";
+        }
+        return kakaoSearchCoord("keyword", (regionPrefix + d.getBplcNm()).trim());
+    }
+
+    private double[] kakaoSearchCoord(String mode, String query) throws Exception {
+        if (query == null || query.isBlank()) return null;
+        String endpoint = "keyword".equals(mode)
+                ? "https://dapi.kakao.com/v2/local/search/keyword.json?size=1&query="
+                : "https://dapi.kakao.com/v2/local/search/address.json?size=1&query=";
+        URL url = new URL(endpoint + URLEncoder.encode(query, StandardCharsets.UTF_8));
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        try {
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(8_000);
+            conn.setReadTimeout(10_000);
+            conn.setRequestProperty("Authorization", "KakaoAK " + kakaoApiKey.trim());
+            int status = conn.getResponseCode();
+            if (status == 429) throw new IllegalStateException("Kakao 429");
+            if (status != 200) return null;
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+            }
+            JsonNode docs = objectMapper.readTree(sb.toString()).path("documents");
+            if (docs.isArray() && !docs.isEmpty()) {
+                JsonNode first = docs.get(0);
+                double lon = first.path("x").asDouble(Double.NaN);
+                double lat = first.path("y").asDouble(Double.NaN);
+                if (!Double.isNaN(lon) && !Double.isNaN(lat)
+                        && lon >= 124 && lon <= 132 && lat >= 32 && lat <= 40) {
+                    return new double[]{lon, lat};
+                }
+            }
+            return null;
+        } finally {
+            conn.disconnect();
+        }
     }
 
     /**

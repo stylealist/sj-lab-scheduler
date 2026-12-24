@@ -80,6 +80,9 @@ public class ApisDataSchedulerController {
     @Value("${market.api.base-url:https://api.data.go.kr/openapi/tn_pubr_public_trdit_mrkt_api}")
     private String marketApiBaseUrl;
 
+    @Value("${mart.api.base-url:https://apis.data.go.kr/1741000/large_scale_retail_stores/info}")
+    private String martApiBaseUrl;
+
     @Value("${park.api.base-url:https://api.data.go.kr/openapi/tn_pubr_public_cty_park_info_api}")
     private String parkApiBaseUrl;
 
@@ -1425,6 +1428,84 @@ public class ApisDataSchedulerController {
         List<Map<String, Object>> all = collectStandardData(marketApiBaseUrl, "전통시장");
         if (all.isEmpty()) return 0;
         return apisDataService.insertMarketInfo(all);
+    }
+
+    /**
+     * 공공데이터포털(행정안전부_생활_대규모점포 조회서비스)에서 <b>전국 영업 중 대규모·준대규모점포</b>
+     * (대형마트 · 백화점 · 복합쇼핑몰 · 쇼핑센터 · SSM)를 받아 {@code map.mart} 에 저장한다.
+     *
+     * <p><b>매일 05:50</b>.
+     *
+     * @return 오늘 <b>새로 생긴</b> 대규모점포 수
+     */
+    @RequestMapping("/apis/mart/list")
+    @Scheduled(cron = "0 50 05 * * *")
+    public int martList() throws Exception {
+        List<Map<String, Object>> all = collectLargeRetailStores(martApiBaseUrl, "대규모점포");
+        if (all.isEmpty()) return 0;
+        return apisDataService.insertMartInfo(all);
+    }
+
+    /**
+     * 행정안전부 생활 인허가 API(`returnType=json`, `numOfRows=100` 상한, `cond[SALS_STTS_CD::EQ]=01`)를
+     * 페이지 단위로 모두 수집한다.
+     */
+    private List<Map<String, Object>> collectLargeRetailStores(String baseUrl, String label) {
+        final int pageSize = 100;
+        final String activeCond = "&cond%5BSALS_STTS_CD::EQ%5D=01";
+        String keyParam = pickLargeStoreKey(baseUrl, activeCond, label);
+
+        List<Map<String, Object>> all = new ArrayList<>();
+        int pageNo = 1;
+        while (true) {
+            StringBuilder url = new StringBuilder(baseUrl)
+                    .append("?serviceKey=").append(keyParam)
+                    .append("&pageNo=").append(pageNo)
+                    .append("&numOfRows=").append(pageSize)
+                    .append("&returnType=json")
+                    .append(activeCond);
+
+            List<Map<String, Object>> items = standardDataToList(url, label);
+            if (items == null || items.isEmpty()) break;
+            all.addAll(items);
+            if (items.size() < pageSize) break;
+            pageNo++;
+            if (requestDelayMs > 0) {
+                try {
+                    Thread.sleep(Math.min(requestDelayMs, 200L));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        log.info("총 수집된 {} 건수: {} ({}페이지)", label, all.size(), pageNo);
+        return all;
+    }
+
+    private String pickLargeStoreKey(String baseUrl, String activeCond, String label) {
+        List<String> keys = candidateServiceKeys();
+        for (int i = 0; i < keys.size(); i++) {
+            String param = serviceKeyParamOf(keys.get(i));
+            try {
+                URI uri = new URI(baseUrl + "?serviceKey=" + param
+                        + "&pageNo=1&numOfRows=1&returnType=json" + activeCond);
+                HttpURLConnection conn = (HttpURLConnection) uri.toURL().openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(10_000);
+                conn.setReadTimeout(20_000);
+                int status = conn.getResponseCode();
+                conn.disconnect();
+                if (status == 200) {
+                    log.info("{} 수집: 서비스 키 {}번을 씁니다", label, i + 1);
+                    return param;
+                }
+            } catch (Exception ignored) {
+                // 다음 후보 키 시도
+            }
+            log.warn("{} 수집: 서비스 키 {}번은 이 데이터에 쓸 수 없습니다(활용신청 전이거나 한도 소진)", label, i + 1);
+        }
+        return serviceKeyParamOf(apisServiceKey);
     }
 
     /**
