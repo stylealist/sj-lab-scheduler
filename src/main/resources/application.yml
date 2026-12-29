@@ -59,3 +59,14 @@ estate:
     # 120ms(초당 8건)로 돌렸더니 행안부가 E0007(다량 요청)로 막아 **열에 일곱이 실패**했다.
     # 초당 3건 정도가 막히지 않는 선이다(2026-10-15 실측).
     delay-ms: ${ESTATE_GEOCODE_DELAY_MS:330}
+
+# ── 공동주택 단지 기본 정보(K-apt) — 2026-12-28 ─────────────────────────────────
+# 세대수 · 동수 · 주차 · 난방 · 시공사. 키는 apikey.apis / apis2 를 같이 쓴다(활용신청은 서비스마다 따로).
+# 주소는 포털 개편 때 판 번호가 바뀐다(2026-12-28 에 AptListService3 · AptBasisInfoServiceV4 가
+# "서비스 없음" 이 되어 있었다) — 바뀌면 코드를 고치지 말고 환경변수로 새 주소를 넣는다.
+kapt:
+  api:
+    list-url: ${KAPT_LIST_URL:https://apis.data.go.kr/1613000/AptListService4/getTotalAptList4}
+    basis-url: ${KAPT_BASIS_URL:https://apis.data.go.kr/1613000/AptBasisInfoServiceV6/getAphusBassInfoV6}
+    detail-url: ${KAPT_DETAIL_URL:https://apis.data.go.kr/1613000/AptBasisInfoServiceV6/getAphusDtlInfoV6}
+    delay-ms: ${KAPT_DELAY_MS:150}

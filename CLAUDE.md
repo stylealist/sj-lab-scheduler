@@ -135,6 +135,7 @@ Spring Boot 3.3.2 기반 REST + 스케줄러 서비스. 공공데이터포털, �
 | 도서관 | `ApisDataSchedulerController.libraryList` | **매일 05:10** | 부동산 지도의 교육 묶음이 읽는다(`map.library`). 장서 수·좌석 수가 함께 온다 |
 | 전통시장 | `ApisDataSchedulerController.marketList` | **매일 05:40** | 부동산 지도의 생활·편의 묶음이 읽는다(`map.market`). 대형마트는 전국 공개 데이터가 없어 이쪽을 쓴다 |
 | 학교(초·중·고) | `ApisDataSchedulerController.schoolList` | **매일 03:40** | 부동산 지도의 학군 레이어가 읽는다(`map.school`). 원천에 "달라진 것만" 받는 조건이 없어 날마다 전부 받아 덮어쓰고, 넣을 때 **새로 생긴 곳과 원래 있던 곳을 갈라 센다**(로그의 "새로 들어온 곳") |
+| 공동주택 단지 기본 정보(K-apt) | `EstateKaptController.weekly` | **매주 일요일 02:30** | 새 단지만 이어 받는다(목록 → 기본 · 상세 3,000곳까지 → 맞추기). 처음 채우기는 수동(아래 절). `estate.apt_kapt` (2026-12-28 추가) |
 | 버스정류장 위치 | (주석 처리됨) | - | 공공데이터포털 스펙 변경으로 엑셀 다운로드 방식 전환 필요 |
 
 새 스케줄을 추가/변경할 때는 다른 작업과 겹치지 않는 시간대인지 이 표를 기준으로 확인하고, 표도 함께 갱신할 것.
@@ -262,6 +263,46 @@ Spring Boot 3.3.2 기반 REST + 스케줄러 서비스. 공공데이터포털, �
     보고 확정**할 것(지금 매퍼의 `LA`·`LO` 후보가 그 API 의 위도·경도 이름으로 알려진 값이다).
   - 지금 코드는 그대로 두었다 — 불러도 **403 사유가 로그에 남고 0건으로 끝난다**(조용히 빈 값이
     들어가지 않는다).
+
+### 공동주택 단지 기본 정보(K-apt) — 2026-12-28 추가
+
+실거래 자료에 없는 **세대수 · 동수 · 주차 · 난방 · 시공사**를 국토교통부 두 API 에서 받아
+`estate.apt_kapt`(스크립트 `sj-lab/db/estate/estate_apt_kapt.sql`, 담당자 실행)에 담고 실거래 단지
+(`apt_seq`)에 맞춰 붙인다. `EstateKaptService` · `EstateKaptController` · `EstateKaptMapper` ·
+`mapper/EstateKaptApi.xml` · 맞추기 규칙 `util/KaptMatcher`(DB 없이 시험 `KaptMatcherTest`).
+
+| 단계 | 경로 | 원천 |
+|---|---|---|
+| 단지 목록 | `GET /scheduler/estate/kapt/list` | `AptListService4/getTotalAptList4`(포털 15057332), 1천 건씩 |
+| 기본 정보 | `GET /scheduler/estate/kapt/basis?limit=&sggCd=` | `AptBasisInfoServiceV6/getAphusBassInfoV6`(포털 15058453) |
+| 상세 정보 | `GET /scheduler/estate/kapt/detail?limit=&sggCd=` | `AptBasisInfoServiceV6/getAphusDtlInfoV6` |
+| 맞추기 | `GET /scheduler/estate/kapt/match?sggCd=&all=` | 키 필요 없음 |
+| 진행 | `GET /scheduler/estate/kapt/stats` | |
+
+- **판 번호가 바뀐다**(2026-12-28 확인). `AptListService3` · `AptBasisInfoServiceV4` 는 `NO_OPENAPI_SERVICE_ERROR`
+  (서비스 없음)였고 지금은 `AptListService4` · `V6` 다. 기능 이름까지 검사하므로 **틀린 기능 이름도 "서비스
+  없음"** 이 나온다 — 위 네 이름은 "키 미등록(30)" 으로 답해 이름이 맞는 것을 확인했다. 주소는 설정값
+  (`kapt.api.*-url`, 환경변수 `KAPT_LIST_URL` 등)이라 다시 바뀌면 빌드 없이 바꾼다.
+- **활용신청이 먼저다**(2026-12-28 신청 뒤 **예비 키(`apis2`)만 통하고 주 키는 아직 코드 30**). 두 서비스를
+  **따로** 신청해야 한다. 신청 전에 부르면 그 자리에서 멈추고 응답에 `stopped` · `hint` 가 붙는다.
+  **운영 차트는 키 환경변수를 넣지 않아 `apikey.apis` 기본값(주 키) 하나만 쓴다** — 예비 키로만 통하는 동안은
+  운영 수집이 `키 고르기` 에서 멈춘다.
+- **영문 항목 이름을 포털이 글로 주지 않는다**(한글 이름만, 2026-12-28 실제 응답으로 후보 이름이 모두 맞는 것을 확인 — `EstateKaptServiceParseTest.readsRealBasisAndDetailReply`. 세대수 · 면적별 세대수는 `342.0` 처럼 소수 꼴, 목록의 `items` 는 바로 배열이다). 알려진 이름(`kaptdaCnt` · `kaptDongCnt` ·
+  `kaptdPcnt` · `kaptdPcntu` …)을 후보로 두고 대소문자를 가리지 않고 찾는다(`DataTypeUtil.any`). **첫 응답의
+  항목 이름을 로그에 한 번 찍고**(`K-apt 기본 정보 응답 항목 이름: [...]`), 세대수 · 주소를 하나도 못 읽으면
+  ERROR 로 실제 이름을 찍는다. **첫 수집 로그를 반드시 볼 것** — 다르면 `basisRow` · `detailRow` 후보에 더한다.
+  응답 한 건은 `raw_basis` · `raw_detail`(jsonb)에 통째로 남아 다시 받지 않고 칸을 고칠 수 있다.
+- **미신청 · 한도(코드 30 · 31 · 22, HTTP 401 · 403 · 429)는 단지를 FAILED 로 적지 않고 멈춘다.** 빈
+  응답만 `EMPTY` 다. 다섯 번 넘게 실패한 단지는 다시 집지 않는다(`fetch_tried`).
+- **맞추기 순서**: 같은 법정동 + 같은 지번(`JIBUN`) → 같은 지번에 여럿이면 이름이 가장 닮은 것(`JIBUN_NAME`,
+  하나도 닮지 않으면 고르지 않는다) → 같은 시군구 도로명 · 건물번호(`ROAD`) → 같은 동 안 이름이 같거나 품는
+  것이 하나뿐일 때(`NAME`). 못 맞추면 `NONE`. 이름은 "아파트" · 괄호 · 띄어쓰기를 떼고 **"1단지" 같은 숫자는
+  남긴다**. 전월세에만 있는 단지는 읍면동 코드가 없어 읍면동 이름으로 본다.
+- **`04 HTTP_ERROR`(포털 관문이 원천에 못 닿음)는 기다렸다 다시 부른다**(2 → 8 → 18초). 2026-12-28 활용신청 직후에는
+  같은 단지를 1초 간격으로 10번 불러 8번이 04였다(승인이 관문 서버들에 다 퍼지기 전으로 보인다). 그래도 04 면
+  FAILED 로 적고 다음 실행이 다시 집는다(`fetch_tried` 5번까지).
+- **한 번에 하나만 돈다**(`running`). 두 배치가 같은 단지를 동시에 받으면 한도만 두 배로 쓴다 — 응답 `BUSY`.
+- 하루 한도는 개발계정 기능마다 1만 번 안팎이라 단지 2만 2천여 곳(2026-12-28 목록 `totalCount` 22,442)의 기본 · 상세를 채우는 데 이틀쯤 걸린다.
 
 ### 아파트 실거래 백필 (과거 기간 받기)
 
