@@ -634,7 +634,7 @@ public class ApisDataSchedulerController {
      */
     @Scheduled(cron = "0 0 06 * * *")
     public void aptTrades() {
-        collectAptTrades(defaultMonths());
+        collectAptTrades(defaultMonths(), null);
     }
 
     /**
@@ -651,11 +651,12 @@ public class ApisDataSchedulerController {
     @RequestMapping("/apis/housing/aptTrades")
     public Map<String, Object> aptTradesBackfill(
             @RequestParam(value = "from", required = false) String from,
-            @RequestParam(value = "to", required = false) String to) {
+            @RequestParam(value = "to", required = false) String to,
+            @RequestParam(value = "sgg", required = false) String sgg) {
         List<String> months = monthRange(from, to);
         log.info("[매매 백필] 대상 {}개월: {}", months.size(), months);
         com.example.scheduler.util.DataConverter.resetSkippedCount();
-        int inserted = collectAptTrades(months);
+        int inserted = collectAptTrades(months, sgg);
         int skipped = com.example.scheduler.util.DataConverter.skippedCount();
         log.info("[매매 백필] 완료 — 새로 적재 {}건", inserted);
         if (skipped > 0) {
@@ -671,7 +672,7 @@ public class ApisDataSchedulerController {
      *         이미 있는 거래는 세지 않는다. 과거로 거슬러 가는 백필에서 "이 구간은 더 받을 게 없다"를
      *         판단하는 기준이 이 값이다(scripts/estate-backfill.ps1).
      */
-    private int collectAptTrades(List<String> targetMonths) {
+    private int collectAptTrades(List<String> targetMonths, String sggFilter) {
         int insertedTotal = 0;
         final int requestPerPage = 10000;
         final String base = "https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev";
@@ -680,13 +681,15 @@ public class ApisDataSchedulerController {
         selectServiceKeyFor(base);
 
         try {
-            List<SggInfoDto> sggList = new ArrayList<>(commonService.selectSggList());
+            List<SggInfoDto> sggList = filterSgg(commonService.selectSggList(), sggFilter);
             sggList.sort(java.util.Comparator.comparing(
                     SggInfoDto::getSggCd, java.util.Comparator.nullsLast(String::compareTo)));
 
             // [지역별 루프]
             for (SggInfoDto sggData : sggList) {
                 String lawdCd = sggData.getSggCd();
+                // 원천이 코드를 바꾼 지역(광주 · 전남)은 새 코드로 묻는다. 저장은 옛 코드로 한다(RtmsSggCode).
+                String queryCd = com.example.scheduler.util.RtmsSggCode.queryCode(lawdCd);
 
                 // 지역별 데이터를 담을 리스트 (메모리 절약을 위해 지역마다 초기화 추천)
                 List<Map<String, Object>> sggTotalData = new ArrayList<>();
@@ -697,7 +700,7 @@ public class ApisDataSchedulerController {
                     // --- 기존 API 호출 로직 시작 ---
                     StringBuilder first = new StringBuilder(base)
                             .append("?serviceKey=").append(serviceKeyParam())
-                            .append("&LAWD_CD=").append(lawdCd)
+                            .append("&LAWD_CD=").append(queryCd)
                             .append("&DEAL_YMD=").append(dealYmd) // 수정된 날짜 변수 사용
                             .append("&pageNo=1")
                             .append("&numOfRows=").append(requestPerPage);
@@ -742,7 +745,7 @@ public class ApisDataSchedulerController {
                     for (int currentPageNo = 2; currentPageNo <= totalPages; currentPageNo++) {
                         StringBuilder urlBuilder = new StringBuilder(base)
                                 .append("?serviceKey=").append(serviceKeyParam())
-                                .append("&LAWD_CD=").append(lawdCd)
+                                .append("&LAWD_CD=").append(queryCd)
                                 .append("&DEAL_YMD=").append(dealYmd)
                                 .append("&pageNo=").append(currentPageNo)
                                 .append("&numOfRows=").append(requestPerPage);
@@ -773,6 +776,7 @@ public class ApisDataSchedulerController {
                 // [중요] 한 지역(SGG)의 수집이 끝나면 바로 DB에 넣고 메모리 해제
                 if (!sggTotalData.isEmpty()) {
                     log.info(">> DB 저장 시작: 지역코드 {} (건수: {})", lawdCd, sggTotalData.size());
+                    com.example.scheduler.util.RtmsSggCode.restoreStoredCodes(sggTotalData);
                     insertedTotal += apisDataService.insertAptTrades(sggTotalData);
                     sggTotalData.clear(); // 메모리 확보
                 }
@@ -797,7 +801,7 @@ public class ApisDataSchedulerController {
      */
     @Scheduled(cron = "0 0 07 * * *")
     public void aptRents() {
-        collectAptRents(defaultMonths());
+        collectAptRents(defaultMonths(), null);
     }
 
     /**
@@ -810,11 +814,12 @@ public class ApisDataSchedulerController {
     @RequestMapping("/apis/housing/aptRents")
     public Map<String, Object> aptRentsBackfill(
             @RequestParam(value = "from", required = false) String from,
-            @RequestParam(value = "to", required = false) String to) {
+            @RequestParam(value = "to", required = false) String to,
+            @RequestParam(value = "sgg", required = false) String sgg) {
         List<String> months = monthRange(from, to);
         log.info("[전월세 백필] 대상 {}개월: {}", months.size(), months);
         com.example.scheduler.util.DataConverter.resetSkippedCount();
-        int inserted = collectAptRents(months);
+        int inserted = collectAptRents(months, sgg);
         int skipped = com.example.scheduler.util.DataConverter.skippedCount();
         log.info("[전월세 백필] 완료 — 새로 적재 {}건", inserted);
         if (skipped > 0) {
@@ -825,8 +830,8 @@ public class ApisDataSchedulerController {
                 "monthCount", months.size(), "inserted", inserted, "skipped", skipped);
     }
 
-    /** @return 새로 들어간 행 수. 자세한 설명은 {@link #collectAptTrades(List)} 참고. */
-    private int collectAptRents(List<String> targetMonths) {
+    /** @return 새로 들어간 행 수. 자세한 설명은 {@link #collectAptTrades(List, String)} 참고. */
+    private int collectAptRents(List<String> targetMonths, String sggFilter) {
         int insertedTotal = 0;
         final int requestPerPage = 10000; // 요청할 페이지당 건수
         final String base = "https://apis.data.go.kr/1613000/RTMSDataSvcAptRent/getRTMSDataSvcAptRent";
@@ -835,13 +840,15 @@ public class ApisDataSchedulerController {
         selectServiceKeyFor(base);
 
         try {
-            List<SggInfoDto> sggList = new ArrayList<>(commonService.selectSggList());
+            List<SggInfoDto> sggList = filterSgg(commonService.selectSggList(), sggFilter);
             sggList.sort(java.util.Comparator.comparing(
                     SggInfoDto::getSggCd, java.util.Comparator.nullsLast(String::compareTo)));
 
             // [지역별 루프]
             for (SggInfoDto sggData : sggList) {
                 String lawdCd = sggData.getSggCd();
+                // 원천이 코드를 바꾼 지역(광주 · 전남)은 새 코드로 묻는다. 저장은 옛 코드로 한다(RtmsSggCode).
+                String queryCd = com.example.scheduler.util.RtmsSggCode.queryCode(lawdCd);
 
                 // 지역별 데이터를 담을 리스트 (메모리 절약을 위해 지역마다 초기화)
                 List<Map<String, Object>> sggTotalData = new ArrayList<>();
@@ -852,7 +859,7 @@ public class ApisDataSchedulerController {
                     // --- API 호출 로직 ---
                     StringBuilder first = new StringBuilder(base)
                             .append("?serviceKey=").append(serviceKeyParam())
-                            .append("&LAWD_CD=").append(lawdCd)
+                            .append("&LAWD_CD=").append(queryCd)
                             .append("&DEAL_YMD=").append(dealYmd)
                             .append("&pageNo=1")
                             .append("&numOfRows=").append(requestPerPage);
@@ -897,7 +904,7 @@ public class ApisDataSchedulerController {
                     for (int currentPageNo = 2; currentPageNo <= totalPages; currentPageNo++) {
                         StringBuilder urlBuilder = new StringBuilder(base)
                                 .append("?serviceKey=").append(serviceKeyParam())
-                                .append("&LAWD_CD=").append(lawdCd)
+                                .append("&LAWD_CD=").append(queryCd)
                                 .append("&DEAL_YMD=").append(dealYmd)
                                 .append("&pageNo=").append(currentPageNo)
                                 .append("&numOfRows=").append(requestPerPage);
@@ -929,6 +936,7 @@ public class ApisDataSchedulerController {
                 if (!sggTotalData.isEmpty()) {
                     log.info(">> DB 저장 시작 (전월세): 지역코드 {} (건수: {})", lawdCd, sggTotalData.size());
                     // [변경] 전월세 전용 Insert 메서드 호출
+                    com.example.scheduler.util.RtmsSggCode.restoreStoredCodes(sggTotalData);
                     insertedTotal += apisDataService.insertAptRents(sggTotalData);
                     sggTotalData.clear();
                 }
@@ -957,7 +965,7 @@ public class ApisDataSchedulerController {
                 "오피스텔 매매",
                 "https://apis.data.go.kr/1613000/RTMSDataSvcOffiTrade/getRTMSDataSvcOffiTrade",
                 defaultMonths(),
-                apisDataService::insertOffiTrades);
+                apisDataService::insertOffiTrades, null);
     }
 
     /**
@@ -970,7 +978,8 @@ public class ApisDataSchedulerController {
     @RequestMapping("/apis/housing/offiTrades")
     public Map<String, Object> offiTradesBackfill(
             @RequestParam(value = "from", required = false) String from,
-            @RequestParam(value = "to", required = false) String to) {
+            @RequestParam(value = "to", required = false) String to,
+            @RequestParam(value = "sgg", required = false) String sgg) {
         List<String> months = monthRange(from, to);
         log.info("[오피스텔 매매 백필] 대상 {}개월: {}", months.size(), months);
         com.example.scheduler.util.DataConverter.resetSkippedCount();
@@ -978,7 +987,7 @@ public class ApisDataSchedulerController {
                 "오피스텔 매매",
                 "https://apis.data.go.kr/1613000/RTMSDataSvcOffiTrade/getRTMSDataSvcOffiTrade",
                 months,
-                apisDataService::insertOffiTrades);
+                apisDataService::insertOffiTrades, sgg);
         int skipped = com.example.scheduler.util.DataConverter.skippedCount();
         log.info("[오피스텔 매매 백필] 완료 — 새로 적재 {}건 (건너뜀 {}건)", inserted, skipped);
         return Map.of("dataset", "offiTrades", "months", months,
@@ -994,7 +1003,7 @@ public class ApisDataSchedulerController {
                 "오피스텔 전월세",
                 "https://apis.data.go.kr/1613000/RTMSDataSvcOffiRent/getRTMSDataSvcOffiRent",
                 defaultMonths(),
-                apisDataService::insertOffiRents);
+                apisDataService::insertOffiRents, null);
     }
 
     /**
@@ -1007,7 +1016,8 @@ public class ApisDataSchedulerController {
     @RequestMapping("/apis/housing/offiRents")
     public Map<String, Object> offiRentsBackfill(
             @RequestParam(value = "from", required = false) String from,
-            @RequestParam(value = "to", required = false) String to) {
+            @RequestParam(value = "to", required = false) String to,
+            @RequestParam(value = "sgg", required = false) String sgg) {
         List<String> months = monthRange(from, to);
         log.info("[오피스텔 전월세 백필] 대상 {}개월: {}", months.size(), months);
         com.example.scheduler.util.DataConverter.resetSkippedCount();
@@ -1015,7 +1025,7 @@ public class ApisDataSchedulerController {
                 "오피스텔 전월세",
                 "https://apis.data.go.kr/1613000/RTMSDataSvcOffiRent/getRTMSDataSvcOffiRent",
                 months,
-                apisDataService::insertOffiRents);
+                apisDataService::insertOffiRents, sgg);
         int skipped = com.example.scheduler.util.DataConverter.skippedCount();
         log.info("[오피스텔 전월세 백필] 완료 — 새로 적재 {}건 (건너뜀 {}건)", inserted, skipped);
         return Map.of("dataset", "offiRents", "months", months,
@@ -1031,7 +1041,7 @@ public class ApisDataSchedulerController {
                 "연립·다세대 매매",
                 "https://apis.data.go.kr/1613000/RTMSDataSvcRHTrade2/getRTMSDataSvcRHTrade2",
                 defaultMonths(),
-                apisDataService::insertRhTrades);
+                apisDataService::insertRhTrades, null);
     }
 
     /**
@@ -1044,7 +1054,8 @@ public class ApisDataSchedulerController {
     @RequestMapping("/apis/housing/rhTrades")
     public Map<String, Object> rhTradesBackfill(
             @RequestParam(value = "from", required = false) String from,
-            @RequestParam(value = "to", required = false) String to) {
+            @RequestParam(value = "to", required = false) String to,
+            @RequestParam(value = "sgg", required = false) String sgg) {
         List<String> months = monthRange(from, to);
         log.info("[연립·다세대 매매 백필] 대상 {}개월: {}", months.size(), months);
         com.example.scheduler.util.DataConverter.resetSkippedCount();
@@ -1052,7 +1063,7 @@ public class ApisDataSchedulerController {
                 "연립·다세대 매매",
                 "https://apis.data.go.kr/1613000/RTMSDataSvcRHTrade2/getRTMSDataSvcRHTrade2",
                 months,
-                apisDataService::insertRhTrades);
+                apisDataService::insertRhTrades, sgg);
         int skipped = com.example.scheduler.util.DataConverter.skippedCount();
         log.info("[연립·다세대 매매 백필] 완료 — 새로 적재 {}건 (건너뜀 {}건)", inserted, skipped);
         return Map.of("dataset", "rhTrades", "months", months,
@@ -1068,7 +1079,7 @@ public class ApisDataSchedulerController {
                 "연립·다세대 전월세",
                 "https://apis.data.go.kr/1613000/RTMSDataSvcRHRent/getRTMSDataSvcRHRent",
                 defaultMonths(),
-                apisDataService::insertRhRents);
+                apisDataService::insertRhRents, null);
     }
 
     /**
@@ -1081,7 +1092,8 @@ public class ApisDataSchedulerController {
     @RequestMapping("/apis/housing/rhRents")
     public Map<String, Object> rhRentsBackfill(
             @RequestParam(value = "from", required = false) String from,
-            @RequestParam(value = "to", required = false) String to) {
+            @RequestParam(value = "to", required = false) String to,
+            @RequestParam(value = "sgg", required = false) String sgg) {
         List<String> months = monthRange(from, to);
         log.info("[연립·다세대 전월세 백필] 대상 {}개월: {}", months.size(), months);
         com.example.scheduler.util.DataConverter.resetSkippedCount();
@@ -1089,7 +1101,7 @@ public class ApisDataSchedulerController {
                 "연립·다세대 전월세",
                 "https://apis.data.go.kr/1613000/RTMSDataSvcRHRent/getRTMSDataSvcRHRent",
                 months,
-                apisDataService::insertRhRents);
+                apisDataService::insertRhRents, sgg);
         int skipped = com.example.scheduler.util.DataConverter.skippedCount();
         log.info("[연립·다세대 전월세 백필] 완료 — 새로 적재 {}건 (건너뜀 {}건)", inserted, skipped);
         return Map.of("dataset", "rhRents", "months", months,
@@ -1105,7 +1117,7 @@ public class ApisDataSchedulerController {
                 "단독·다가구 매매",
                 "https://apis.data.go.kr/1613000/RTMSDataSvcSHTrade/getRTMSDataSvcSHTrade",
                 defaultMonths(),
-                apisDataService::insertShTrades);
+                apisDataService::insertShTrades, null);
     }
 
     /**
@@ -1118,7 +1130,8 @@ public class ApisDataSchedulerController {
     @RequestMapping("/apis/housing/shTrades")
     public Map<String, Object> shTradesBackfill(
             @RequestParam(value = "from", required = false) String from,
-            @RequestParam(value = "to", required = false) String to) {
+            @RequestParam(value = "to", required = false) String to,
+            @RequestParam(value = "sgg", required = false) String sgg) {
         List<String> months = monthRange(from, to);
         log.info("[단독·다가구 매매 백필] 대상 {}개월: {}", months.size(), months);
         com.example.scheduler.util.DataConverter.resetSkippedCount();
@@ -1126,7 +1139,7 @@ public class ApisDataSchedulerController {
                 "단독·다가구 매매",
                 "https://apis.data.go.kr/1613000/RTMSDataSvcSHTrade/getRTMSDataSvcSHTrade",
                 months,
-                apisDataService::insertShTrades);
+                apisDataService::insertShTrades, sgg);
         int skipped = com.example.scheduler.util.DataConverter.skippedCount();
         log.info("[단독·다가구 매매 백필] 완료 — 새로 적재 {}건 (건너뜀 {}건)", inserted, skipped);
         return Map.of("dataset", "shTrades", "months", months,
@@ -1142,7 +1155,7 @@ public class ApisDataSchedulerController {
                 "단독·다가구 전월세",
                 "https://apis.data.go.kr/1613000/RTMSDataSvcSHRent/getRTMSDataSvcSHRent",
                 defaultMonths(),
-                apisDataService::insertShRents);
+                apisDataService::insertShRents, null);
     }
 
     /**
@@ -1155,7 +1168,8 @@ public class ApisDataSchedulerController {
     @RequestMapping("/apis/housing/shRents")
     public Map<String, Object> shRentsBackfill(
             @RequestParam(value = "from", required = false) String from,
-            @RequestParam(value = "to", required = false) String to) {
+            @RequestParam(value = "to", required = false) String to,
+            @RequestParam(value = "sgg", required = false) String sgg) {
         List<String> months = monthRange(from, to);
         log.info("[단독·다가구 전월세 백필] 대상 {}개월: {}", months.size(), months);
         com.example.scheduler.util.DataConverter.resetSkippedCount();
@@ -1163,7 +1177,7 @@ public class ApisDataSchedulerController {
                 "단독·다가구 전월세",
                 "https://apis.data.go.kr/1613000/RTMSDataSvcSHRent/getRTMSDataSvcSHRent",
                 months,
-                apisDataService::insertShRents);
+                apisDataService::insertShRents, sgg);
         int skipped = com.example.scheduler.util.DataConverter.skippedCount();
         log.info("[단독·다가구 전월세 백필] 완료 — 새로 적재 {}건 (건너뜀 {}건)", inserted, skipped);
         return Map.of("dataset", "shRents", "months", months,
@@ -1177,25 +1191,28 @@ public class ApisDataSchedulerController {
 
     @SuppressWarnings("unchecked")
     private int collectOffiDeals(
-            String label, String base, List<String> targetMonths, DealBatchInserter inserter) {
+            String label, String base, List<String> targetMonths, DealBatchInserter inserter,
+            String sggFilter) {
         int insertedTotal = 0;
         final int requestPerPage = 10000;
 
         selectServiceKeyFor(base);
 
         try {
-            List<SggInfoDto> sggList = new ArrayList<>(commonService.selectSggList());
+            List<SggInfoDto> sggList = filterSgg(commonService.selectSggList(), sggFilter);
             sggList.sort(java.util.Comparator.comparing(
                     SggInfoDto::getSggCd, java.util.Comparator.nullsLast(String::compareTo)));
 
             for (SggInfoDto sggData : sggList) {
                 String lawdCd = sggData.getSggCd();
+                // 원천이 코드를 바꾼 지역(광주 · 전남)은 새 코드로 묻는다. 저장은 옛 코드로 한다(RtmsSggCode).
+                String queryCd = com.example.scheduler.util.RtmsSggCode.queryCode(lawdCd);
                 List<Map<String, Object>> sggTotalData = new ArrayList<>();
 
                 for (String dealYmd : targetMonths) {
                     StringBuilder first = new StringBuilder(base)
                             .append("?serviceKey=").append(serviceKeyParam())
-                            .append("&LAWD_CD=").append(lawdCd)
+                            .append("&LAWD_CD=").append(queryCd)
                             .append("&DEAL_YMD=").append(dealYmd)
                             .append("&pageNo=1")
                             .append("&numOfRows=").append(requestPerPage);
@@ -1225,7 +1242,7 @@ public class ApisDataSchedulerController {
                     for (int currentPageNo = 2; currentPageNo <= totalPages; currentPageNo++) {
                         StringBuilder urlBuilder = new StringBuilder(base)
                                 .append("?serviceKey=").append(serviceKeyParam())
-                                .append("&LAWD_CD=").append(lawdCd)
+                                .append("&LAWD_CD=").append(queryCd)
                                 .append("&DEAL_YMD=").append(dealYmd)
                                 .append("&pageNo=").append(currentPageNo)
                                 .append("&numOfRows=").append(requestPerPage);
@@ -1244,6 +1261,7 @@ public class ApisDataSchedulerController {
                 }
 
                 if (!sggTotalData.isEmpty()) {
+                    com.example.scheduler.util.RtmsSggCode.restoreStoredCodes(sggTotalData);
                     insertedTotal += inserter.insert(sggTotalData);
                     sggTotalData.clear();
                 }
@@ -1257,6 +1275,28 @@ public class ApisDataSchedulerController {
             activeServiceKey.remove();
         }
         return insertedTotal;
+    }
+
+    /**
+     * 지난 기간 받기에서 시군구를 고른다. {@code sgg} 는 쉼표로 나눈 코드 앞자리다
+     * ({@code 29,46} 이면 광주 · 전남, {@code 11680} 이면 강남구 하나). 비우면 전국이다.
+     * 평소 수집(cron)은 늘 전국이라 {@code null} 을 넘긴다.
+     */
+    static List<SggInfoDto> filterSgg(List<SggInfoDto> all, String sgg) {
+        List<SggInfoDto> list = new ArrayList<>();
+        if (all == null) return list;
+        List<String> prefixes = new ArrayList<>();
+        if (sgg != null) {
+            for (String p : sgg.split(",")) {
+                String v = p.trim();
+                if (!v.isEmpty()) prefixes.add(v);
+            }
+        }
+        for (SggInfoDto s : all) {
+            if (s == null || s.getSggCd() == null) continue;
+            if (prefixes.isEmpty() || prefixes.stream().anyMatch(s.getSggCd()::startsWith)) list.add(s);
+        }
+        return list;
     }
 
     @SuppressWarnings("unchecked")

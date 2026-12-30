@@ -1,6 +1,7 @@
 package com.example.scheduler.service;
 
 import com.example.scheduler.mapper.ApisDataMapper;
+import com.example.scheduler.util.RtmsSggCode;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.BufferedReader;
@@ -722,7 +723,7 @@ public class EstateGeocodeService {
                 + "?service=data&request=GetFeature&data=" + LAYER_PARCEL
                 + "&format=json&size=1000&page=" + page
                 + "&crs=EPSG:4326&geometry=true&attribute=true"
-                + "&attrFilter=" + enc("pnu:like:" + bjd10)
+                + "&attrFilter=" + enc("pnu:like:" + RtmsSggCode.toNewPrefix(bjd10))
                 + "&domain=" + enc(vworldDomain)
                 + "&key=" + enc(vworldKey);
         String body = call(url);
@@ -1067,8 +1068,10 @@ public class EstateGeocodeService {
 
     // ── 1) 행안부 좌표제공 ────────────────────────────────────────────────────
     private double[] geocodeByRoadCode(Map<String, Object> row) throws Exception {
-        String admCd = str(row.get("sgg_cd")) + str(row.get("umd_cd"));
-        String rnMgtSn = str(row.get("road_nm_sgg_cd")) + str(row.get("road_nm_cd"));
+        // 광주 · 전남은 행안부도 새 코드로만 찾는다 — 법정동 · 도로명 코드 둘 다 새 코드여야 1건이 나오고
+        // 하나라도 옛 코드면 0건이다(2026-12-30 실측, 광주 동구 동명로20번길 33).
+        String admCd = RtmsSggCode.queryCode(str(row.get("sgg_cd"))) + str(row.get("umd_cd"));
+        String rnMgtSn = RtmsSggCode.queryCode(str(row.get("road_nm_sgg_cd"))) + str(row.get("road_nm_cd"));
         String buldMnnm = trimZero(str(row.get("road_nm_bonbun")));
         String buldSlno = trimZero(str(row.get("road_nm_bubun")));
         String udrtYn = str(row.get("road_nmb_cd"));
@@ -1322,7 +1325,8 @@ public class EstateGeocodeService {
         // 31%). 그래서 번지 안에서 다시 **도로명 주소(건물번호)** 로 우리 동을 가리고, 같은
         // 번지의 남의 동은 rivals 로 따로 모아 둔다 — 필지의 주인은 PostGIS 가 "어느 건물이
         // 가까운가"로 정한다(2026-10-27).
-        String lotKey = pnu.length() >= 15 ? pnu.substring(0, 15) : "";
+        // 건물관리번호(bd_mgt_sn)는 옛 코드 그대로라 광주 · 전남은 옛 코드로 견준다
+        String lotKey = pnu.length() >= 15 ? RtmsSggCode.toOldPrefix(pnu).substring(0, 15) : "";
         List<Map<String, String>> inLot = new java.util.ArrayList<>();
         for (Map<String, String> one : lastBuildings) {
             if (lotKey.isBlank() || !one.getOrDefault("bd_mgt_sn", "").startsWith(lotKey)) {
@@ -1742,8 +1746,8 @@ public class EstateGeocodeService {
      * 앞 19자리가 그 건물이 실제로 서 있는 땅의 PNU 이므로, <b>실거래의 옛 지번보다 믿을 수 있다.</b>
      */
     private String pnuFromRoadAddress(Map<String, Object> row) throws Exception {
-        String admCd = str(row.get("sgg_cd")) + str(row.get("umd_cd"));
-        String rnMgtSn = str(row.get("road_nm_sgg_cd")) + str(row.get("road_nm_cd"));
+        String admCd = RtmsSggCode.queryCode(str(row.get("sgg_cd"))) + str(row.get("umd_cd"));
+        String rnMgtSn = RtmsSggCode.queryCode(str(row.get("road_nm_sgg_cd"))) + str(row.get("road_nm_cd"));
         String buldMnnm = trimZero(str(row.get("road_nm_bonbun")));
         String buldSlno = trimZero(str(row.get("road_nm_bubun")));
         String udrtYn = str(row.get("road_nmb_cd"));
@@ -1766,7 +1770,9 @@ public class EstateGeocodeService {
 
         String body = callJuso(url);
         String bdMgtSn = pickText(body, "bdMgtSn");
-        return (bdMgtSn == null || bdMgtSn.length() < 19) ? "" : bdMgtSn.substring(0, 19);
+        // 건물관리번호는 옛 코드 그대로 온다(29110…). 필지 번호는 브이월드 지적도 · 지오코더와 같은
+        // 새 코드로 저장한다 — 지적도는 새 코드로만 찾고, 저장된 번호끼리 견주는 질의도 있다.
+        return (bdMgtSn == null || bdMgtSn.length() < 19) ? "" : RtmsSggCode.toNewPrefix(bdMgtSn.substring(0, 19));
     }
 
     /**
@@ -1779,7 +1785,8 @@ public class EstateGeocodeService {
         String url = VWORLD_DATA_URL
                 + "?service=data&request=GetFeature&data=" + LAYER_BUILDING + "&format=json&size=300"
                 + "&crs=EPSG:4326&geometry=true&attribute=false"
-                + "&attrFilter=" + enc("bd_mgt_sn:like:" + pnu)
+                // 건물관리번호는 옛 코드 그대로라 광주 · 전남은 옛 코드로 묻는다
+                + "&attrFilter=" + enc("bd_mgt_sn:like:" + RtmsSggCode.toOldPrefix(pnu))
                 + "&domain=" + enc(vworldDomain)
                 + "&key=" + enc(vworldKey);
 
@@ -1795,7 +1802,7 @@ public class EstateGeocodeService {
         String url = VWORLD_DATA_URL
                 + "?service=data&request=GetFeature&data=" + LAYER_PARCEL + "&format=json&size=1"
                 + "&crs=EPSG:4326&geometry=true&attribute=false"
-                + "&attrFilter=" + enc("pnu:=:" + pnu)
+                + "&attrFilter=" + enc("pnu:=:" + RtmsSggCode.toNewPrefix(pnu))
                 + "&domain=" + enc(vworldDomain)
                 + "&key=" + enc(vworldKey);
 
